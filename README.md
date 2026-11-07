@@ -43,6 +43,22 @@ python3 -m unittest discover -s tests/component/player-service -v
 
 The Maven tests that use Testcontainers require a Docker daemon that Testcontainers can access. The component suite also invokes Docker Compose to parse the example configuration.
 
+## Continuous integration
+
+The first CI workflow runs on pull requests targeting `main` and pushes to `main`, using Ubuntu 24.04 and Java 21 Temurin. It runs the same Maven and component-test commands shown above, then runs the pinned SpotBugs check:
+
+```sh
+cd services/player-service
+./mvnw -B clean test
+./mvnw -B spotbugs:check
+cd ../..
+python3 -m unittest discover -s tests/component/player-service -v
+```
+
+The workflow also runs Trivy's filesystem vulnerability scanner against `services/player-service`, using the Maven project manifest/dependency scope and failing on High or Critical findings. This is not a built-container image scan. The GitHub Actions job summary reports Maven/component test counts and per-check outcomes. Surefire, SpotBugs, Trivy, and component test reports are uploaded as the `ci-reports` workflow artifact, including when a check fails. Action-level caches are disabled so the workflow does not invoke mutable transitive cache actions.
+
+This initial workflow does not verify complete Compose runtime startup, the Codespace Docker bridge behavior, the unimplemented services or complete architecture, container images (the image-scan requirement remains open), or broad application security/SAST coverage. It uses no application credentials. The workflow source is mirrored at `docs/workflows/ci.yml`; CI checks that the two copies remain identical.
+
 ### Compose operations
 
 Run these commands from the repository root:

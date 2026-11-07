@@ -1,0 +1,119 @@
+name: Continuous integration
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  player-service:
+    name: Player Service checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check workflow documentation parity
+        run: cmp .github/workflows/ci.yml docs/workflows/ci.yml
+
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run Player Service Maven tests
+        id: maven-tests
+        working-directory: services/player-service
+        run: ./mvnw -B clean test
+
+      - name: Run SpotBugs
+        id: spotbugs
+        working-directory: services/player-service
+        run: ./mvnw -B spotbugs:check
+
+      - name: Run Player Service component tests
+        id: component-tests
+        run: set -o pipefail; python3 -m unittest discover -s tests/component/player-service -v 2>&1 | tee component-tests.log
+
+      - name: Scan Player Service Maven dependencies with Trivy
+        id: trivy-scan
+        uses: aquasecurity/trivy-action@76071ef0d7ec797419534a183b498b4d6366cf37 # v0.31.0
+        with:
+          version: v0.58.2
+          cache: false
+          scan-type: fs
+          scan-ref: services/player-service
+          scanners: vuln
+          format: json
+          output: trivy-results.json
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
+      - name: Summarize checks
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          MAVEN_STATUS: ${{ steps.maven-tests.outcome }}
+          SPOTBUGS_STATUS: ${{ steps.spotbugs.outcome }}
+          COMPONENT_STATUS: ${{ steps.component-tests.outcome }}
+          TRIVY_STATUS: ${{ steps.trivy-scan.outcome }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob
+          import os
+          import re
+          import xml.etree.ElementTree as ET
+
+          reports = glob.glob("services/player-service/target/surefire-reports/TEST-*.xml")
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for report in reports:
+              root = ET.parse(report).getroot()
+              for key in totals:
+                  totals[key] += int(root.attrib.get(key, 0))
+
+          component_counts = "not reported"
+          try:
+              output = open("component-tests.log", encoding="utf-8").read()
+              match = re.search(r"Ran (\d+) tests? in [^\n]+", output)
+              failures = re.search(r"^FAILED \(([^)]+)\)", output, re.MULTILINE)
+              component_counts = match.group(0) if match else "summary not found"
+              if failures:
+                  component_counts += f"; {failures.group(1)}"
+          except FileNotFoundError:
+              pass
+
+          print("## CI results")
+          print(f"- Job: **{os.environ['JOB_STATUS']}**")
+          print(f"- Maven tests: {totals['tests']} total, {totals['failures']} failures, {totals['errors']} errors, {totals['skipped']} skipped ({os.environ['MAVEN_STATUS'] or 'not run'}).")
+          print(f"- Component tests: {component_counts} ({os.environ['COMPONENT_STATUS'] or 'not run'}).")
+          print(f"- SpotBugs: **{os.environ['SPOTBUGS_STATUS'] or 'not run'}**.")
+          print(f"- Trivy dependency scan: **{os.environ['TRIVY_STATUS'] or 'not run'}**.")
+          PY
+
+      - name: Upload test and analysis reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-reports
+          path: |
+            services/player-service/target/surefire-reports/*.xml
+            services/player-service/target/site/spotbugs.html
+            services/player-service/target/spotbugsXml.xml
+            trivy-results.json
+            component-tests.log
+          if-no-files-found: warn
+          retention-days: 7
