@@ -1,0 +1,82 @@
+services:
+  player-postgres:
+    image: postgres:16.10-alpine3.22@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
+    environment:
+      POSTGRES_DB: ${PLAYER_DB_NAME:?Set PLAYER_DB_NAME in .env}
+      POSTGRES_USER: ${PLAYER_DB_ADMIN_USER:?Set PLAYER_DB_ADMIN_USER in .env}
+      POSTGRES_PASSWORD: ${PLAYER_DB_ADMIN_PASSWORD:?Set PLAYER_DB_ADMIN_PASSWORD in .env}
+      PLAYER_DB_MIGRATION_USER: ${PLAYER_DB_MIGRATION_USER:?Set PLAYER_DB_MIGRATION_USER in .env}
+      PLAYER_DB_MIGRATION_PASSWORD: ${PLAYER_DB_MIGRATION_PASSWORD:?Set PLAYER_DB_MIGRATION_PASSWORD in .env}
+      PLAYER_DB_RUNTIME_USER: ${PLAYER_DB_RUNTIME_USER:?Set PLAYER_DB_RUNTIME_USER in .env}
+      PLAYER_DB_RUNTIME_PASSWORD: ${PLAYER_DB_RUNTIME_PASSWORD:?Set PLAYER_DB_RUNTIME_PASSWORD in .env}
+    volumes:
+      - player-postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/player-init.sql:/docker-entrypoint-initdb.d/10-player-roles.sql:ro
+    user: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  player-service:
+    image: player-service:local
+    build:
+      context: ./services/player-service
+      dockerfile: Dockerfile
+    environment:
+      PLAYER_DB_URL: jdbc:postgresql://player-postgres:5432/${PLAYER_DB_NAME:?Set PLAYER_DB_NAME in .env}
+      PLAYER_DB_RUNTIME_USER: ${PLAYER_DB_RUNTIME_USER:?Set PLAYER_DB_RUNTIME_USER in .env}
+      PLAYER_DB_RUNTIME_PASSWORD: ${PLAYER_DB_RUNTIME_PASSWORD:?Set PLAYER_DB_RUNTIME_PASSWORD in .env}
+      PLAYER_OIDC_ISSUER: ${PLAYER_OIDC_ISSUER:?Set PLAYER_OIDC_ISSUER in .env}
+      PLAYER_OIDC_JWK_SET_URI: ${PLAYER_OIDC_JWK_SET_URI:?Set PLAYER_OIDC_JWK_SET_URI in .env}
+      PLAYER_OIDC_AUDIENCE: ${PLAYER_OIDC_AUDIENCE:?Set PLAYER_OIDC_AUDIENCE in .env}
+    depends_on:
+      player-postgres:
+        condition: service_healthy
+      player-migrator:
+        condition: service_completed_successfully
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  player-migrator:
+    image: player-service:local
+    build:
+      context: ./services/player-service
+      dockerfile: Dockerfile
+    entrypoint:
+      - java
+      - -Dloader.main=it.unipi.monstertamers.playerservice.PlayerMigrationCommand
+      - -cp
+      - /app/player-service.jar
+      - org.springframework.boot.loader.launch.PropertiesLauncher
+    environment:
+      PLAYER_DB_URL: jdbc:postgresql://player-postgres:5432/${PLAYER_DB_NAME:?Set PLAYER_DB_NAME in .env}
+      PLAYER_DB_MIGRATION_USER: ${PLAYER_DB_MIGRATION_USER:?Set PLAYER_DB_MIGRATION_USER in .env}
+      PLAYER_DB_MIGRATION_PASSWORD: ${PLAYER_DB_MIGRATION_PASSWORD:?Set PLAYER_DB_MIGRATION_PASSWORD in .env}
+      PLAYER_DB_RUNTIME_USER: ${PLAYER_DB_RUNTIME_USER:?Set PLAYER_DB_RUNTIME_USER in .env}
+    depends_on:
+      player-postgres:
+        condition: service_healthy
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: "no"
+
+volumes:
+  player-postgres-data:

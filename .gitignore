@@ -1,0 +1,25 @@
+# Local editor and IDE settings
+/.vscode/
+**/.idea/
+
+# Local environment and secret files
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Generated build output and logs
+**/target/
+*.log
+__pycache__/
+*.py[cod]
+
+# Private learning material must remain outside the repository
+**/monster-tamers-private-learning/
+
+# Known accidental local command output
+/dk install java 21.0.8-tem
+/tatus --short
+
+# Operating-system metadata
+.DS_Store

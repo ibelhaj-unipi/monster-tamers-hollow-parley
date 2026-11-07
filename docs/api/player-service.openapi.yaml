@@ -1,0 +1,58 @@
+openapi: 3.1.0
+info:
+  title: Player Service API
+  version: 1.0.0
+  description: >-
+    Player-Service-only contract for the currently implemented self-profile
+    provisioning endpoint. This endpoint is not exposed through the API Gateway;
+    this specification makes no Gateway or HTTPS/TLS claim. JWT issuer and
+    audience values are deployment configuration and are intentionally not
+    specified here.
+paths:
+  /api/v1/players/me:
+    post:
+      operationId: provisionSelfProfile
+      summary: Provision or retrieve the authenticated player's profile
+      description: >-
+        Requires a valid bearer JWT. The service derives player identity from
+        validated token claims. No request body is defined or used; supplied
+        JSON does not control player identity.
+      security:
+        - bearerJwt: []
+      responses:
+        '201':
+          description: The authenticated player's profile was provisioned or retrieved.
+          headers:
+            Location:
+              description: Relative URI of this self-profile resource.
+              schema:
+                type: string
+                const: /api/v1/players/me
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerProfileResponse'
+        '401':
+          description: >-
+            The bearer token is missing, malformed, has the wrong issuer or
+            audience, is expired or not yet valid, or has an invalid signature.
+components:
+  securitySchemes:
+    bearerJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    PlayerProfileResponse:
+      type: object
+      required:
+        - playerId
+        - displayName
+      properties:
+        playerId:
+          type: string
+          format: uuid
+        displayName:
+          type:
+            - string
+            - 'null'
