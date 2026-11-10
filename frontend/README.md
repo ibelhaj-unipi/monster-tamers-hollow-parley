@@ -1,0 +1,65 @@
+# Hollow Parley frontend (Vue)
+
+The player-facing web app. It runs **outside Docker** and talks to the backend **only through the HTTPS Gateway** (`https://localhost:8443`), as TR-05 requires. It contains no game rules: the server decides everything, and the app only displays it.
+
+**Status (DRAFT-24):** app shell and account screens: sign-in, profile, Charter choice and starter-monster onboarding. Collection, team and encounter screens follow in DRAFT-25/26.
+
+## Requirements
+
+- Node.js 20.19 or newer (tested with Node 24)
+
+## Run it
+
+```sh
+cd frontend
+npm ci
+```
+
+**Against the mock Gateway (no backend needed):**
+
+```sh
+npm run dev:mock
+```
+
+Open http://localhost:5173. A "Mock API" badge shows in the header. Sign-in is simulated, and the Player routes are answered in the browser following `docs/api/gateway.openapi.yaml`. Nothing leaves your machine.
+
+**Against the real Gateway** (once DRAFT-48 brings up the Gateway and Keycloak):
+
+```sh
+npm run dev
+```
+
+Your browser must trust the local CA first (ADR-0002 §7), or every API call fails. The defaults point at `https://localhost:8443` and the `hollow-parley` realm. To override them, copy `.env.example` to `.env.local` (ignored by Git). None of the values are secrets.
+
+## Checks
+
+```sh
+npm run type-check
+npm run lint
+npm test
+npm run build
+```
+
+`npm run build` produces `dist/` for the real Gateway. The mock Gateway and its service worker are left out of it; they're only built with `--mode mock`.
+
+## How it's put together
+
+| Path | What |
+|---|---|
+| `src/api/client.ts` | The only code that calls the backend. It refuses anything that isn't `https://<gateway>/api/v1/...`, sends the bearer token and `Idempotency-Key`, sends no cookies, and turns the shared error format into `ApiError`. |
+| `src/api/schema.d.ts` | Types generated from the Gateway spec. Run `npm run gen:api` after the spec changes. |
+| `src/api/player.ts` | Player operations from the spec. |
+| `src/auth/oidcAuth.ts` | Keycloak sign-in: Authorization Code + PKCE, tokens in memory only, silent sign-in after reload (ADR-0001 §7). |
+| `src/auth/auth.ts` | The auth interface and the mock sign-in used by `dev:mock` and tests. |
+| `src/mocks/` | The mock Gateway (MSW), used by `dev:mock` and the tests. |
+| `src/content/display.ts` | Display text only (Charter names, Rank names). It never decides a rule. |
+| `src/composables/` | Account loading and onboarding polling. |
+| `src/views/`, `src/components/` | Screens and shared UI. |
+
+## Rules this code follows
+
+- **Gateway only.** No request goes anywhere except the Gateway's `/api/v1/` routes. `src/gateway-only.spec.ts` checks every request the account screens make.
+- **Big numbers stay strings.** Standing and `resultSeq` come as decimal strings and are shown as-is, never passed through JavaScript `Number`.
+- **One `Idempotency-Key` per user action**, reused when retrying that same action, so a retry never repeats an effect.
+- **Technical errors are not game results.** A failed or unreachable server shows an error with its reference ID, and a retry button when the server says the error is retryable.
+- **Tokens never touch storage.** Only the short-lived login handshake state uses `sessionStorage`, because it has to survive the redirect to Keycloak.
