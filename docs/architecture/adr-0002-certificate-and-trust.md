@@ -2,11 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | PROPOSED — awaiting team approval (DRAFT-29) |
+| **Status** | PROPOSED, revision 2 — awaiting team approval (DRAFT-29) |
+| **Revision 2 (2026-11-10)** | After IHEB's review on PR #6: replaced the name-constrained project CA with **per-service self-signed certificates and exact per-host pinning** (§2, §4, §6). Recovery now removes a compromised certificate from every trust bundle, with a test that the old one is rejected (§8, §10). The default now matches the literal TR-15 wording. Narrowed the insecure-setting scan (§6.3) and stated the merge order with ADR-0001. |
 | **Owner** | ASAD (Workstream D — Gateway/Keycloak/Vue) |
 | **Required reviewers** | IHEB (Compose/CI coordination, Player), YOUNES (Collection), KUMAR (Encounter) |
 | **Requirements** | TR-15, TR-17; supports TR-01, TR-02, TR-05, TR-13, TR-14 |
-| **Builds on** | [ADR-0001 identity and token policy](adr-0001-identity-and-token-policy.md) (PR #5); rulebook v1.0 §2 and §8.1 ("all TLS certificates are verified") |
+| **Builds on** | [ADR-0001 identity and token policy](adr-0001-identity-and-token-policy.md) (PR #5, **merge #5 before this PR** so the link resolves); rulebook v1.0 §2 and §8.1 ("all TLS certificates are verified") |
 | **Unblocks** | DRAFT-30 (Gateway HTTPS), DRAFT-42–44 (service and database TLS), DRAFT-45 (every inter-service hop), DRAFT-48 (Gateway and Keycloak in Compose), DRAFT-36 (Locust) |
 
 > This ADR is a design only. It adds no certificates, keys, Compose services or code. The course Security lab specification isn't in this repository, so §11 lists what it might change.
@@ -20,21 +21,29 @@ Constraints from the rest of the project:
 - `docker compose up` must start the whole backend from a clean checkout (TR-01). Certificates therefore can't be a manual pre-step.
 - Private keys and secrets must never be committed (team handover; backlog DRAFT-29 acceptance criteria).
 - Every container runs as non-root (TR-14). Player already runs as UID/GID `10001`, and Postgres as the image's `postgres` user.
-- The Vue frontend runs outside Docker and calls `https://localhost:8443` (TR-05; ADR-0001 §4). The browser must trust that certificate without the user clicking through warnings, because a cross-origin `fetch` can't bypass an untrusted certificate anyway.
+- The Vue frontend runs outside Docker and calls `https://localhost:8443` (TR-05; ADR-0001 §4).
 - Today nothing uses TLS: Player has no server TLS, and its JDBC URL is plain `jdbc:postgresql://player-postgres:5432/...`.
+
+**Why revision 1's CA design was dropped.** IHEB's probes on PR #6 showed two problems with a shared project CA:
+
+1. **Name Constraints aren't enforced everywhere.** Java 21's default `X509TrustManager`/PKIX validator accepted an `example.com` leaf issued by a root constrained to `localhost`, while OpenSSL rejected it. So a leaked CA key would not stay confined to our hostnames in the JVM clients, and importing that root host-wide is riskier than revision 1 claimed.
+2. **Re-issuing a leaf doesn't revoke the old one.** With the CA unchanged and no CRL/OCSP, a stolen leaf and key stay valid until expiry.
+
+The professor's wording also asks for self-signed certificates per microservice, which a CA-issued leaf is not. Revision 2 addresses all three by **removing the CA entirely**.
 
 ## 2. Decision summary
 
-1. **One local root CA per environment, created by the stack itself.** A one-shot `pki-init` container generates a self-signed root CA on first start and issues one leaf certificate per TLS server. This is how we meet "each microservice uses self-signed certificates": every service certificate chains to our own self-signed root, not to a public CA. See §11 Q1 for the literal reading.
-2. **Nothing secret is committed.** Keys are generated at runtime into Docker volumes. Each server mounts **only its own** key, and the CA private key lives in a volume that only `pki-init` mounts.
-3. **The CA is name-constrained** to the hostnames this stack uses. If a developer's machine trusts the CA and its key ever leaks, the key still can't be used to impersonate real websites.
-4. **Every client verifies the chain and the hostname.** There's no plain-HTTP listener and no `verify=false`, `trust-all` or `sslmode=require`-without-verification anywhere: `verify-full` for Postgres, hostname verification for HTTPS.
-5. **Short-lived leaves and automatic re-issue.** Leaves last 90 days and are re-issued by `pki-init` on startup when fewer than 30 days remain. "Revocation" means re-issuing; compromise of the CA means regenerating the whole PKI.
-6. **Server-authenticated TLS only, no mutual TLS.** Caller identity between services comes from the client-credentials JWTs in ADR-0001, so TLS client certificates aren't required.
+1. **Each TLS server has its own self-signed certificate** (TR-15, literal reading). There is no project CA, so there's no CA key to leak and no Name Constraints to rely on.
+2. **Clients pin exact certificates per host.** Each client trusts **only** the certificates of the servers it actually calls (from the hop inventory, §3.2), and for each hostname it accepts **only the one certificate pinned for that hostname** (byte-for-byte match), in addition to normal validity and hostname checks. A key stolen from one server can't be used to impersonate any other server, even to a client that trusts both.
+3. **Recovery removes the old certificate from every trust bundle.** Replacing a compromised certificate means generating a new key and certificate **and** rebuilding the clients' pin bundles without the old one. The old credential is then rejected everywhere, and that is tested (§8, §10).
+4. **Nothing secret is committed.** A one-shot, non-root `pki-init` container generates keys at runtime into Docker volumes. Each server mounts only its own key.
+5. **Every connection is verified.** There are no plain-HTTP listeners; Postgres uses `sslmode=verify-full`; there's no `trust-all`, `verify=False` or disabled hostname check.
+6. **The browser gets scoped trust in the Gateway certificate only, never host-wide trust in a CA** (§7).
+7. **Server-authenticated TLS only, no mutual TLS.** Caller identity between services comes from the client-credentials JWTs and binding checks in ADR-0001.
 
 ## 3. Endpoint and hop inventory
 
-### 3.1 TLS servers (one leaf certificate each)
+### 3.1 TLS servers (one self-signed certificate each)
 
 | Server (Compose service) | Port (container) | SANs | Published to host? | Configured by |
 |---|---|---|---|---|
@@ -48,58 +57,47 @@ Constraints from the rest of the project:
 | `encounter-postgres` | 5432 | `encounter-postgres` | No | KUMAR (DRAFT-44) |
 | `keycloak-postgres` | 5432 | `keycloak-postgres` | No | ASAD (DRAFT-48) |
 
-The names follow the existing `player-*` pattern in `compose.yaml`. If a service is named differently when it's added, update this table and its SAN in the same PR.
+The names follow the existing `player-*` pattern in `compose.yaml`. If a service is named differently when it's added, update this table, its SAN and the pin bundles in the same PR.
 
-### 3.2 Hops (every one verifies chain + hostname)
+### 3.2 Hops and pin bundles
 
-| # | Client → Server | Purpose | Client trust configured by |
-|---|---|---|---|
-| H1 | Browser (Vue) → `gateway` | All API calls and Keycloak login pages | Each developer's OS/browser trust store (§7) |
-| H2 | Locust (host) → `gateway` | Performance tests (TR-13) | `ca.crt` passed to the Locust/HTTP client |
-| H3 | Postman/Bruno (host) → `gateway` | Integration collections | `ca.crt` configured in the collection runner |
-| H4 | `gateway` → `keycloak` | Proxy `/auth/**` | ASAD |
-| H5 | `gateway` → `player-service`, `collection-service`, `encounter-service` | Route `/api/v1/**` | ASAD |
-| H6 | `player-service`, `collection-service`, `encounter-service`, `gateway` → `keycloak` | JWKS fetch; client-credentials token requests | Each service owner |
-| H7 | `encounter-service` → `collection-service` | Team snapshots, capture commands and receipts (§8.3) | KUMAR |
-| H8 | `encounter-service` → `player-service` | Player snapshots, Standing commands and receipts | KUMAR |
-| H9 | `player-service` → `collection-service` | Starter grant; capture-receipt verification | IHEB |
-| H10 | each service → its own Postgres | Persistence | Each service owner |
-| H11 | `keycloak` → `keycloak-postgres` | Keycloak persistence | ASAD |
+Every hop verifies validity, hostname **and** the exact pinned certificate for that host.
 
-This table is the **hop inventory** DRAFT-45 tests against. A new hop isn't allowed in Compose until it's added here.
+| # | Client → Server | Purpose | Client's pin bundle contains | Configured by |
+|---|---|---|---|---|
+| H1 | Browser (Vue) → `gateway` | All API calls and Keycloak login pages | `gateway` (scoped browser trust, §7) | Each developer |
+| H2 | Locust (host) → `gateway` | Performance tests (TR-13) | `gateway` | ASAD (DRAFT-36) |
+| H3 | Postman/Bruno (host) → `gateway` | Integration collections | `gateway` | Collection owners |
+| H4 | `gateway` → `keycloak` | Proxy `/auth/**` | `keycloak` | ASAD |
+| H5 | `gateway` → `player-service`, `collection-service`, `encounter-service` | Route `/api/v1/**` | those three | ASAD |
+| H6 | `player-service`, `collection-service`, `encounter-service`, `gateway` → `keycloak` | JWKS fetch; client-credentials tokens | `keycloak` | Each service owner |
+| H7 | `encounter-service` → `collection-service` | Snapshots, captures, receipts | `collection-service` | KUMAR |
+| H8 | `encounter-service` → `player-service` | Snapshots, Standing, receipts | `player-service` | KUMAR |
+| H9 | `player-service` → `collection-service` | Starter grant; capture-receipt verification | `collection-service` | IHEB |
+| H10 | each service → its own Postgres | Persistence | only its own database | Each service owner |
+| H11 | `keycloak` → `keycloak-postgres` | Keycloak persistence | `keycloak-postgres` | ASAD |
+| H12 | `collection-service`, `player-service` → `encounter-service`; `collection-service` → `player-service` | ADR-0001 §5.1 binding lookups | the looked-up service | YOUNES, IHEB |
 
-## 4. PKI hierarchy and certificate profiles
+The resulting bundle per container is the union of its rows, for example Encounter = `keycloak`, `collection-service`, `player-service`, `encounter-postgres`. This table is the **hop inventory** DRAFT-45 tests against. A new hop isn't allowed in Compose until it's added here.
 
-```
-Hollow Parley Local Root CA  (self-signed, name-constrained, 2 years)
- ├── gateway                (leaf, 90 days)
- ├── keycloak               (leaf, 90 days)
- ├── player-service         (leaf, 90 days)
- ├── collection-service     (leaf, 90 days)
- ├── encounter-service      (leaf, 90 days)
- ├── player-postgres        (leaf, 90 days)
- ├── collection-postgres    (leaf, 90 days)
- ├── encounter-postgres     (leaf, 90 days)
- └── keycloak-postgres      (leaf, 90 days)
-```
+## 4. Certificate profile
 
-There's no intermediate CA. At this scale it would add files without adding protection, because the root key is already isolated to one volume.
+Every server certificate is self-signed (issuer = subject, signed with its own key):
 
-| Field | Root CA | Leaf |
-|---|---|---|
-| Key | ECDSA P-256 | ECDSA P-256, a new key on every issue |
-| Signature | ecdsa-with-SHA256 | ecdsa-with-SHA256 |
-| Subject CN | `Hollow Parley Local Root CA <env-id>` | Compose service name |
-| Validity | 730 days | 90 days |
-| Basic Constraints | `CA:TRUE, pathlen:0` (critical) | `CA:FALSE` (critical) |
-| Key Usage | `keyCertSign, cRLSign` (critical) | `digitalSignature` (critical) |
-| Extended Key Usage | — | `serverAuth` |
-| Subject Alternative Name | — | Exactly the SANs in §3.1 |
-| Name Constraints (critical) | Permitted DNS: `localhost` and the nine service names in §3.1. Permitted IP: `127.0.0.1/32`, `::1/128` | — |
+| Field | Value |
+|---|---|
+| Key | ECDSA P-256, a new key on every issue |
+| Signature | ecdsa-with-SHA256 |
+| Subject CN | `<compose service name> <env-id>` (`<env-id>` is a random per-environment suffix, so stale trust entries are easy to identify) |
+| Validity | 90 days |
+| Basic Constraints | `CA:FALSE` (critical) |
+| Key Usage | `digitalSignature` (critical) |
+| Extended Key Usage | `serverAuth` |
+| Subject Alternative Name | Exactly the SANs in §3.1 |
 
-`<env-id>` is a random suffix generated with the CA. Every developer's CA therefore has a distinct name, which makes stale trust entries easy to find and remove.
+**`CA:FALSE` is not relied on as a security boundary.** Some validators don't check basic constraints on a certificate that is itself a trust anchor. If they don't, a stolen key could sign another certificate that chains to it. The exact-match pinning in §6.2 is what stops that: a client accepts a host only when the presented end-entity certificate **is** the pinned one for that host, so any certificate signed by a stolen key is rejected. §10 tests this explicitly for every trust implementation we use.
 
-If a future check shows a client in our stack rejecting ECDSA or name constraints, fall back to RSA-3072 for that certificate. Record the exception here; don't weaken verification.
+If a future check shows a client in our stack rejecting ECDSA, use RSA-3072 for that certificate and record the exception here. Don't weaken verification.
 
 ## 5. Provisioning (`pki-init`)
 
@@ -108,144 +106,149 @@ A one-shot Compose service `pki-init`:
 - Built from a small, digest-pinned image containing `openssl` and a script at `infrastructure/certificates/pki-init.sh` (added in DRAFT-48).
 - Runs as non-root (`user: "10002:10002"`), `read_only: true`, `cap_drop: [ALL]` and `no-new-privileges`, matching Player's hardening.
 - Is idempotent. On each start it:
-  1. creates the root CA only if `pki-ca` is empty
-  2. for each server in §3.1, issues a leaf if none exists, if the SANs differ from the inventory, or if fewer than 30 days remain
-  3. writes `ca.crt` into every server and client volume
+  1. for each server in §3.1, generates a key and self-signed certificate if none exists, if the SANs differ from the inventory, if fewer than 30 days remain, or if a **revoke marker** is present (§8)
+  2. rebuilds every client's pin bundle from the **current** certificates only, following §3.2. Retired certificates are never carried over.
+  3. exports the public Gateway certificate for host tools (§7)
   4. exits 0
 
-Every TLS server and client in Compose `depends_on: pki-init: condition: service_completed_successfully`, the same pattern the Player migrator already uses.
+Every TLS server and client in Compose `depends_on: pki-init: condition: service_completed_successfully`, the same pattern the Player migrator already uses. Because `pki-init` always runs first, every container starts with keys and pin bundles that match each other.
 
-**Volume layout (one volume per consumer, so no container can read another's key):**
+**Volume layout (one volume per consumer):**
 
 | Volume | Contents | Mounted by |
 |---|---|---|
-| `pki-ca` | `ca.key` (0400), `ca.crt`, serial/index | `pki-init` **only** |
-| `pki-public` | `ca.crt` | `pki-init` (rw); every client read-only |
-| `pki-<server>` (one per §3.1 row) | `tls.crt` (leaf + CA chain), `tls.key` (0440, group = server's GID) | `pki-init` (rw); that server only, read-only |
+| `pki-<server>` (one per §3.1 row) | `tls.crt`, `tls.key` (0440, group = server's GID) | `pki-init` (rw); that server only, read-only |
+| `pki-pins-<client>` (one per client container) | `pins.json` (`hostname → certificate SHA-256`) and `trust.pem` (only that client's peer certificates) | `pki-init` (rw); that client only, read-only |
+| `pki-host-export` | `gateway.crt` (public) | `pki-init` (rw); copied out by developers (§7) |
 
-- **Group ownership:** `pki-init` writes each key with the consuming container's group ID and mode `0440`, and the consumer runs with that group. The non-root `pki-init` can do this without `chown` because its supplementary groups include each target GID, defined in Compose `group_add`.
-- **Postgres images:** Postgres refuses a key that isn't owned by its own user with mode `0600`. Its container start command therefore copies `tls.key` from the read-only mount into its private `tmpfs`, `chmod 600`s it, then starts Postgres with `ssl=on` pointing at the copy. The details belong to DRAFT-42–44, but the key never leaves that container.
+- **Group ownership:** `pki-init` writes each key with the consuming container's group ID and mode `0440`, and the consumer runs with that group. The non-root `pki-init` can do this without `chown` because its supplementary groups include each target GID (Compose `group_add`).
+- **Postgres images:** Postgres refuses a key that isn't owned by its own user with mode `0600`. Its start command therefore copies `tls.key` from the read-only mount into its private `tmpfs`, `chmod 600`s it, then starts Postgres with `ssl=on` pointing at the copy. The details belong to DRAFT-42–44, but the key never leaves that container.
 
-**Why runtime generation instead of committed test certificates:** committed keys would violate the no-keys-in-Git rule, and a key everyone shares is a key anyone can use against any developer who trusts it. Generating at runtime gives every checkout its own CA.
+**Why runtime generation instead of committed test certificates:** committed keys would violate the no-keys-in-Git rule, and a key everyone shares is a key anyone can use against any developer who trusts it.
 
 ## 6. Server and client configuration rules
 
-**Servers**
+### 6.1 Servers
 
-- **Spring services and the Gateway:** HTTPS only on 8443 via a Spring Boot PEM SSL bundle (`tls.crt` / `tls.key`), with **no HTTP connector**. Enable SSL bundle reload-on-rewrite where the Boot version supports it, so re-issued leaves are picked up without a rebuild.
-- **TLS versions:** TLS 1.3 and 1.2 only; TLS 1.0/1.1 and SSLv3 disabled. Use the JDK default cipher suites for those versions; don't hand-tune them.
+- **Spring services and the Gateway:** HTTPS only on 8443 via a Spring Boot PEM SSL bundle (`tls.crt` / `tls.key`), with **no HTTP connector**.
+- **TLS versions:** TLS 1.3 and 1.2 only; TLS 1.0/1.1 and SSLv3 disabled. Use the JDK default cipher suites; don't hand-tune them.
 - **Keycloak:** `KC_HTTPS_CERTIFICATE_FILE` / `KC_HTTPS_CERTIFICATE_KEY_FILE` from its volume, and `KC_HTTP_ENABLED=false`.
 - **Postgres:** `ssl=on`, `ssl_min_protocol_version=TLSv1.2`. `pg_hba.conf` accepts only `hostssl` lines for remote connections, so plain `host` connections are rejected.
 
-**Clients**
+### 6.2 Clients (exact per-host pinning)
 
-- **JVM services:** an SSL bundle whose truststore is `pki-public/ca.crt`. It's used by every outbound HTTP client: Gateway routes, inter-service REST clients and the JWT decoder's JWKS fetch. **Hostname verification stays on**, with no custom `HostnameVerifier` and no `InsecureTrustManager`.
-- **JDBC:** `sslmode=verify-full&sslrootcert=/pki-public/ca.crt` on every `*_DB_URL`. Never `require` or `prefer`, which encrypt without verifying the server.
-- **Locust, Postman and Bruno:** point the CA bundle setting at an exported `ca.crt` (for example `REQUESTS_CA_BUNDLE` for Python). `verify=False` is not allowed in committed tests.
-- **Fail closed:** a client that can't load its truststore must fail to start, not fall back to the JDK default store or plain HTTP.
+- **JVM services and the Gateway:** every outbound HTTP client uses one shared trust setup: Gateway routes, inter-service REST clients, ADR-0001 binding lookups and the JWT decoder's JWKS fetch. That setup:
+  1. loads `trust.pem` (only this client's peer certificates) as the trust store, so the standard validity and hostname checks still run
+  2. **additionally** requires the presented end-entity certificate's SHA-256 to equal `pins.json[hostname]` for the host being called, and rejects the connection otherwise. This is a small wrapper around the JDK's `X509ExtendedTrustManager`; it never replaces the standard checks.
+  3. keeps hostname verification on, with no custom permissive `HostnameVerifier` and no trust-all manager
 
-**Rules for the repository**
+  Each service owner adds this wrapper in DRAFT-42–44. I'll provide the reference version with the Gateway in DRAFT-30, so all four use the same code and tests.
+- **JDBC (libpq/pgjdbc):** `sslmode=verify-full&sslrootcert=/pki-pins/<db>.crt`, where that file contains **only** that one database's certificate. A database client has exactly one peer, so the trust file is itself the pin. Never `require` or `prefer`, which encrypt without verifying the server.
+- **Locust, Postman and Bruno:** trust **only** the exported `gateway.crt` (for example `REQUESTS_CA_BUNDLE=.local-pki/gateway.crt` for Python). `verify=False` and `-k` are not allowed in committed tests.
+- **Fail closed:** a client that can't load its trust store or pin file must fail to start, never fall back to the JDK default store or plain HTTP.
 
-- No `trust-all`, `insecure`, `verify=False`, `-k`/`--insecure`, `sslmode=disable|allow|prefer|require` or `http://` service URLs in committed config or tests. CI should grep for these (DRAFT-37).
+### 6.3 Repository rules
+
+- **CI scan (DRAFT-37), scoped to deployment configuration:** `compose.yaml`, `infrastructure/**`, `services/*/src/main/**`, `gateway/src/main/**` and `frontend/src/**` (excluding `*.spec.ts`) must not contain `trust-all`, `InsecureTrustManager`, `verify=False`, `--insecure`/`-k`, `sslmode=disable|allow|prefer|require`, or `http://` URLs for backend services.
+- **Test code is excluded from that scan on purpose.** Negative-test fixtures need these settings (for example Player's controlled loopback HTTP JWKS fixture). Such fixtures should carry a comment naming the case they test.
 - `.gitignore` excludes private key and keystore files (`*.key`, `*.p12`, `*.pfx`, `*.jks`) and the local export folder `/.local-pki/`.
 
 ## 7. Browser and host trust (H1–H3)
 
-Developers export the **public** CA certificate once per fresh PKI:
+**Default: scoped, per-host trust, never a host-wide root.**
+
+1. Use a **dedicated browser profile** for development.
+2. Open `https://localhost:8443/` once in that profile and accept the certificate for that host after comparing its SHA-256 fingerprint with the one `pki-init` prints. The browser then trusts **that exact certificate for `localhost:8443` only**, in that profile only. The Vue app's API calls to the Gateway then work from `http://localhost:5173`.
+3. When the Gateway certificate is replaced (§8), the browser warns again. Compare the new fingerprint printed by `pki-init` before accepting it.
+
+**Host-wide import is not recommended** (for example `certutil -addstore Root`). A host-wide trust anchor is visible to every application on the machine, and as IHEB showed, not every validator honours certificate constraints on anchors. If the team later needs host-wide trust (say, a tool that can't use a per-host exception), it may only be recommended after the §10 "forged leaf signed by the Gateway key" case is tested and rejected for that specific browser or tool.
+
+Host tools (Locust, Postman/Bruno) use the exported file directly (§6.2), with nothing added to OS trust:
 
 ```sh
-docker compose cp pki-init:/pki-public/ca.crt ./.local-pki/ca.crt
+docker compose cp pki-init:/pki-host-export/gateway.crt ./.local-pki/gateway.crt
 ```
 
-Then they trust it on their own machine. The README gets per-OS steps in DRAFT-39; for example, on Windows the current-user root store is enough, with no admin rights needed:
+The README gets the exact per-browser steps in DRAFT-39, after DRAFT-30 confirms them in Chrome, Edge and Firefox.
 
-```sh
-certutil -user -addstore Root .local-pki/ca.crt
-```
-
-Firefox uses its own certificate store unless enterprise roots are enabled, so the README covers that too.
-
-- The CA's Name Constraints (§4) limit what a trusted dev CA can vouch for.
-- When the PKI is regenerated (§8), developers remove the old CA (named by its `<env-id>`) and import the new one.
-- The Vue dev server itself stays on `http://localhost:5173`. Only its API calls need HTTPS, and they go to the Gateway (ADR-0001 §7).
-
-## 8. Expiry, rotation, revocation and invalid-certificate behaviour
+## 8. Expiry, rotation, compromise and invalid-certificate behaviour
 
 | Event | Behaviour |
 |---|---|
-| Leaf has fewer than 30 days left | `pki-init` re-issues it on the next `docker compose up` with a new key. Servers reload (SSL bundle reload) or restart. Clients are unaffected because the CA is unchanged. |
-| Leaf expired (stack left running past 90 days) | Clients reject the connection (fail closed). Recovery: `docker compose up` again, which re-runs `pki-init`. |
-| Root CA has fewer than 60 days left | `pki-init` logs a warning on every run. Rotating it means regenerating the PKI (below). |
-| Suspected key compromise, leaf | Delete that server's `pki-<server>` volume and `docker compose up`. A new key is issued. |
-| Suspected compromise, CA, or CA expired | Stop the stack, delete all `pki-*` volumes, start again. The new CA gets a new `<env-id>`, and developers swap the trusted CA on their machines. |
-| Revocation lists (CRL/OCSP) | **Not used.** Short leaf lifetimes plus re-issue/regeneration replace revocation in this local, single-owner environment. Documented as an accepted limitation. |
-| Untrusted / wrong-host / expired certificate seen by a client | The handshake fails and the request fails. Services return `503 DEPENDENCY_UNAVAILABLE` with `retryable=true` in the §8.1 error envelope. A TLS failure is never treated as a game outcome. |
+| Certificate has fewer than 30 days left | `pki-init` generates a new key and certificate on the next `docker compose up` and rebuilds all pin bundles. The old certificate is in no bundle afterwards. |
+| Certificate expired (stack left running past 90 days) | Clients reject the connection (fail closed). Recovery: `docker compose up` again, which re-runs `pki-init`. |
+| **Suspected key compromise of one server** | 1) Stop the stack. 2) Create a revoke marker for that server (`docker compose run --rm pki-init revoke <server>`). 3) `docker compose up`. `pki-init` generates a new key and certificate and rebuilds **every** pin bundle **without** the old certificate, so every client rejects the old credential from the moment it restarts. For `gateway`, developers also remove the old per-host browser exception and accept the new fingerprint. |
+| Revocation lists (CRL/OCSP) | Not used. Revocation is done by **removing the certificate from every pin bundle**, which is enforced by every client and tested in §10. Short lifetimes are a second line of defence, not the primary one. |
+| Untrusted / wrong-host / unpinned / expired certificate seen by a client | The handshake fails and the request fails. Services return `503 DEPENDENCY_UNAVAILABLE` with `retryable=true` in the §8.1 error envelope. A TLS failure is never treated as a game outcome. |
 | Database certificate invalid | The service fails its readiness check and doesn't start serving. It never falls back to unencrypted JDBC. |
 
-Regenerating the PKI doesn't touch application data volumes.
+Rotating certificates doesn't touch application data volumes.
 
 ## 9. Responsibilities
 
 | Who | Owns |
 |---|---|
-| ASAD | This design; `pki-init` image, script and volumes (DRAFT-48); Gateway and Keycloak TLS (DRAFT-30, DRAFT-48); hop inventory and its test plan (DRAFT-45); README trust steps (with DRAFT-39) |
-| IHEB | Player server TLS, Player clients (H6, H9, H10) and Player Postgres (DRAFT-42); CI insecure-setting grep (DRAFT-37); shared `compose.yaml` edit coordination |
-| YOUNES | Collection server TLS, its clients and Postgres (DRAFT-43) |
-| KUMAR | Encounter server TLS, its clients (H6–H8) and Postgres (DRAFT-44) |
+| ASAD | This design; `pki-init` image, script, revoke command and volumes (DRAFT-48); Gateway and Keycloak TLS (DRAFT-30, DRAFT-48); the reference pinning trust manager and its tests (DRAFT-30); hop inventory and its test plan (DRAFT-45); README trust steps (with DRAFT-39) |
+| IHEB | Player server TLS, Player clients (H6, H9, H10, H12) and Player Postgres (DRAFT-42); CI configuration scan (DRAFT-37); shared `compose.yaml` edit coordination |
+| YOUNES | Collection server TLS, its clients (H6, H10, H12) and Postgres (DRAFT-43) |
+| KUMAR | Encounter server TLS, its clients (H6–H8, H10) and Postgres (DRAFT-44) |
 
 Edits to the shared `compose.yaml` follow the handover's proposed one-editor-per-change procedure.
 
 ## 10. Verification plan (DRAFT-30, DRAFT-42–45)
 
-Run for **every hop H4–H11** with test-only certificates generated in the test run itself (never committed). Run H1–H3 for the Gateway listener.
+Run for **every hop H4–H12** with test-only keys and certificates generated in the test run itself (never committed). Run H1–H3 for the Gateway listener. Each case must pass for **every trust implementation we use**: JDK `X509TrustManager` plus our pinning wrapper, pgjdbc/libpq, Python `requests`/OpenSSL (Locust), the Postman/Bruno runner, and Chrome, Edge and Firefox for H1.
 
 | Case | Expected |
 |---|---|
-| Valid leaf from the stack CA, correct SAN | Handshake succeeds; request served |
-| Leaf signed by a different (untrusted) CA | Handshake fails; client returns error / service `503 DEPENDENCY_UNAVAILABLE` |
-| Expired leaf | Handshake fails |
-| Not-yet-valid leaf | Handshake fails |
-| Wrong SAN (e.g. Collection's cert presented by Encounter) | Hostname verification fails |
-| Self-signed leaf not chained to the CA | Handshake fails |
-| CA with name constraints issuing an out-of-scope name (e.g. `example.com`) | Rejected by the client |
+| Correct pinned self-signed certificate, correct SAN | Handshake succeeds; request served |
+| Self-signed certificate for the right host that isn't the pinned one | Rejected (pin mismatch) |
+| **Leaf for host B signed with host A's key, where the client trusts A** | Rejected. This is the case that broke the CA design's name constraints; it must fail for every implementation listed above |
+| Certificate pinned for a different host (e.g. Collection's certificate presented by Encounter) | Rejected (hostname and pin) |
+| Expired certificate | Rejected |
+| Not-yet-valid certificate | Rejected |
+| **After compromise recovery (§8): old certificate and key presented again** | Rejected by every client that previously trusted it |
+| After routine rotation: new certificate | Accepted; old certificate rejected |
 | Plain HTTP to any service port | Connection refused / not served; no redirect that serves data |
 | `sslmode=disable` or non-SSL connection to any Postgres | Rejected by `pg_hba` |
 | TLS 1.0 / 1.1 client hello | Rejected |
 | Container runtime check | `pki-init` and every consumer run non-root; a server can't read another server's key volume |
-| Repository scan | No private keys or keystores tracked; no insecure-setting patterns (§6) |
-| Leaf re-issue at under 30 days (simulated) | New leaf with new key; servers keep serving after reload or restart; clients unaffected |
+| Missing or unreadable pin file | Client fails to start |
+| Repository scan (§6.3) | No private keys or keystores tracked; no insecure settings in deployment configuration |
 
 ## 11. Open questions and lab-specific unknowns
 
 | # | Question | Owner | Blocks |
 |---|---|---|---|
-| Q1 | Does "each microservice uses self-signed certificates" (TR-15) literally require **each service's certificate to be self-signed**, rather than chained to a self-signed project CA? If so, the fallback is: `pki-init` issues self-signed leaves, and each client trusts the exact peer certificates it calls (a bundle of those leaves). This is more files and harder rotation, but the same verification rules. Please check the course Security lab copy. | All four | Final TR-15 compliance |
-| Q2 | Does the Security lab require mutual TLS between services? This ADR uses server-auth TLS plus service JWTs (ADR-0001). | All four | DRAFT-45 |
-| Q3 | Confirm the final Compose service names for Collection, Encounter, Keycloak and their databases, since they become SANs. | YOUNES, KUMAR, ASAD | DRAFT-43, 44, 48 |
-| Q4 | Does CI need a TLS-enabled stack for its component tests (more setup), or only the unit-level certificate tests in §10? | IHEB | DRAFT-37 |
-| Q5 | Is at-rest encryption (DRAFT-32) expected to reuse this PKI? This ADR covers data in transit only. | IHEB | DRAFT-32 |
+| Q1 | Revision 2 follows the literal TR-15 reading (each service's certificate is self-signed). If the instructor confirms that a project-CA design is also acceptable, we keep this design anyway unless there's a reason to switch, given the constraint and revocation problems in §1. Please check the course Security lab copy for anything stricter. | All four | Final TR-15 compliance |
+| Q2 | Does the Security lab require mutual TLS between services? This ADR uses server-auth TLS plus service JWTs and binding checks (ADR-0001). | All four | DRAFT-45 |
+| Q3 | Confirm the final Compose service names for Collection, Encounter, Keycloak and their databases, since they become SANs and pin keys. | YOUNES, KUMAR, ASAD | DRAFT-43, 44, 48 |
+| Q4 | Does CI need a TLS-enabled stack for its component tests, or only the certificate and pinning tests in §10? | IHEB | DRAFT-37 |
+| Q5 | Is at-rest encryption (DRAFT-32) expected to share this provisioning? This ADR covers data in transit only. | IHEB | DRAFT-32 |
 
 ## 12. Consequences
 
 **Positive**
 
-- `docker compose up` stays one command; certificates appear on first start.
-- No key is ever in Git, and each checkout gets its own CA.
-- One trust anchor for every client keeps configuration small, and the name-constrained CA limits the risk of trusting it on a laptop.
-- The hop inventory gives DRAFT-45 a concrete, testable list.
+- Matches the literal TR-15 requirement.
+- No CA key exists, so there is nothing whose leak would let someone mint certificates for other hosts.
+- Compromise recovery is enforced by every client, not just by waiting for expiry.
+- The browser trusts one certificate for one host in one profile, never a host-wide root.
+- `docker compose up` stays one command, and the hop inventory gives DRAFT-45 a concrete, testable list.
 
 **Negative / risks**
 
-- Each developer must import the CA once per fresh PKI (a README step).
-- No revocation infrastructure; we rely on short lifetimes and regeneration.
+- More files than a single CA: one pin bundle per client container, rebuilt by `pki-init`.
+- Every JVM client needs the small pinning wrapper. I'll provide one reference implementation and test suite to keep it consistent.
+- Clients must restart (or reload their SSL bundle) after a rotation to pick up new pins.
+- Developers accept the Gateway certificate again after each Gateway rotation, checking the fingerprint.
 - Postgres key-permission handling needs a small start-command wrapper.
-- The literal reading of TR-15 (Q1) could require the per-service self-signed fallback.
 
 ## 13. Approval
 
 | Reviewer | Decision | Revision / date |
 |---|---|---|
-| ASAD | Author — PROPOSED | — |
-| IHEB | AWAITING | — |
+| ASAD | Author — PROPOSED (revision 2) | — |
+| IHEB | AWAITING (revision 1: changes requested) | — |
 | YOUNES | AWAITING | — |
 | KUMAR | AWAITING | — |
