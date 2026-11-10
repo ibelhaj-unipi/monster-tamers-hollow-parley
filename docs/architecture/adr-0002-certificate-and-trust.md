@@ -2,8 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | PROPOSED, revision 2 — awaiting team approval (DRAFT-29) |
+| **Status** | PROPOSED, revision 3 — awaiting team approval (DRAFT-29). This is a design only: compliance is claimed only once the §10 matrix passes for every client. |
 | **Revision 2 (2026-11-10)** | After IHEB's review on PR #6: replaced the name-constrained project CA with **per-service self-signed certificates and exact per-host pinning** (§2, §4, §6). Recovery now removes a compromised certificate from every trust bundle, with a test that the old one is rejected (§8, §10). The default now matches the literal TR-15 wording. Narrowed the insecure-setting scan (§6.3) and stated the merge order with ADR-0001. |
+| **Revision 3 (2026-11-10)** | After IHEB's re-review: the pinning wrapper checks the pinned certificate's validity dates itself, because a trust anchor's dates aren't checked by the JDK (§6.2). Rotation on an already-running stack restarts every affected client, with a test (§5, §8, §10). Recorded that PR #9's Collection receipt client must adopt the shared pinning setup (§9). |
 | **Owner** | ASAD (Workstream D — Gateway/Keycloak/Vue) |
 | **Required reviewers** | IHEB (Compose/CI coordination, Player), YOUNES (Collection), KUMAR (Encounter) |
 | **Requirements** | TR-15, TR-17; supports TR-01, TR-02, TR-05, TR-13, TR-14 |
@@ -111,7 +112,16 @@ A one-shot Compose service `pki-init`:
   3. exports the public Gateway certificate for host tools (§7)
   4. exits 0
 
-Every TLS server and client in Compose `depends_on: pki-init: condition: service_completed_successfully`, the same pattern the Player migrator already uses. Because `pki-init` always runs first, every container starts with keys and pin bundles that match each other.
+Every TLS server and client in Compose `depends_on: pki-init: condition: service_completed_successfully`, the same pattern the Player migrator already uses. That guarantees matching keys and pins **at container start only**.
+
+**`depends_on` is not evidence that a running client picks up new pins.** On an already-running stack, a changed certificate or pin bundle takes effect only after the affected containers restart. So every rotation or revocation goes through one command, `infrastructure/certificates/rotate.sh [SERVER]` (added in DRAFT-48), which:
+
+1. runs `pki-init` (with the revoke marker if a server is given)
+2. reads which certificates and pin bundles changed
+3. restarts every server whose key changed **and** every client whose pin bundle changed (`docker compose restart …`)
+4. fails if any restarted container doesn't become healthy
+
+Relying on SSL-bundle hot reload instead of restarts is allowed only for a client whose reload is covered by the §10 "running stack" test.
 
 **Volume layout (one volume per consumer):**
 
@@ -140,6 +150,7 @@ Every TLS server and client in Compose `depends_on: pki-init: condition: service
 - **JVM services and the Gateway:** every outbound HTTP client uses one shared trust setup: Gateway routes, inter-service REST clients, ADR-0001 binding lookups and the JWT decoder's JWKS fetch. That setup:
   1. loads `trust.pem` (only this client's peer certificates) as the trust store, so the standard validity and hostname checks still run
   2. **additionally** requires the presented end-entity certificate's SHA-256 to equal `pins.json[hostname]` for the host being called, and rejects the connection otherwise. This is a small wrapper around the JDK's `X509ExtendedTrustManager`; it never replaces the standard checks.
+  3. **additionally** checks the presented certificate's `notBefore`/`notAfter` against the current time itself (`X509Certificate.checkValidity()`). When a self-signed certificate is its own trust anchor, the JDK's PKIX validation doesn't check the anchor's validity dates, so without this an expired pinned certificate would still be accepted.
   3. keeps hostname verification on, with no custom permissive `HostnameVerifier` and no trust-all manager
 
   Each service owner adds this wrapper in DRAFT-42–44. I'll provide the reference version with the Gateway in DRAFT-30, so all four use the same code and tests.
@@ -175,9 +186,9 @@ The README gets the exact per-browser steps in DRAFT-39, after DRAFT-30 confirms
 
 | Event | Behaviour |
 |---|---|
-| Certificate has fewer than 30 days left | `pki-init` generates a new key and certificate on the next `docker compose up` and rebuilds all pin bundles. The old certificate is in no bundle afterwards. |
+| Certificate has fewer than 30 days left | `pki-init` generates a new key and certificate on the next `docker compose up` and rebuilds all pin bundles. The old certificate is in no bundle afterwards. On a stack that is already running, use `rotate.sh` (§5), which also restarts the affected containers. |
 | Certificate expired (stack left running past 90 days) | Clients reject the connection (fail closed). Recovery: `docker compose up` again, which re-runs `pki-init`. |
-| **Suspected key compromise of one server** | 1) Stop the stack. 2) Create a revoke marker for that server (`docker compose run --rm pki-init revoke <server>`). 3) `docker compose up`. `pki-init` generates a new key and certificate and rebuilds **every** pin bundle **without** the old certificate, so every client rejects the old credential from the moment it restarts. For `gateway`, developers also remove the old per-host browser exception and accept the new fingerprint. |
+| **Suspected key compromise of one server** | Run `rotate.sh <server>` (§5), or with the stack stopped: 1) create a revoke marker (`docker compose run --rm pki-init revoke <server>`), 2) `docker compose up`. `pki-init` generates a new key and certificate and rebuilds **every** pin bundle **without** the old certificate, so every client rejects the old credential from the moment it restarts. For `gateway`, developers also remove the old per-host browser exception and accept the new fingerprint. |
 | Revocation lists (CRL/OCSP) | Not used. Revocation is done by **removing the certificate from every pin bundle**, which is enforced by every client and tested in §10. Short lifetimes are a second line of defence, not the primary one. |
 | Untrusted / wrong-host / unpinned / expired certificate seen by a client | The handshake fails and the request fails. Services return `503 DEPENDENCY_UNAVAILABLE` with `retryable=true` in the §8.1 error envelope. A TLS failure is never treated as a game outcome. |
 | Database certificate invalid | The service fails its readiness check and doesn't start serving. It never falls back to unencrypted JDBC. |
@@ -188,8 +199,8 @@ Rotating certificates doesn't touch application data volumes.
 
 | Who | Owns |
 |---|---|
-| ASAD | This design; `pki-init` image, script, revoke command and volumes (DRAFT-48); Gateway and Keycloak TLS (DRAFT-30, DRAFT-48); the reference pinning trust manager and its tests (DRAFT-30); hop inventory and its test plan (DRAFT-45); README trust steps (with DRAFT-39) |
-| IHEB | Player server TLS, Player clients (H6, H9, H10, H12) and Player Postgres (DRAFT-42); CI configuration scan (DRAFT-37); shared `compose.yaml` edit coordination |
+| ASAD | This design; `pki-init` image, script, revoke command, `rotate.sh` and volumes (DRAFT-48); Gateway and Keycloak TLS (DRAFT-30, DRAFT-48); the reference pinning trust manager and its tests (DRAFT-30); hop inventory and its test plan (DRAFT-45); README trust steps (with DRAFT-39) |
+| IHEB | Player server TLS, Player clients (H6, H9, H10, H12) and Player Postgres (DRAFT-42), including moving PR #9's `CollectionReceiptClient` (currently a default JDK `HttpClient`) onto the shared pinning setup; CI configuration scan (DRAFT-37); shared `compose.yaml` edit coordination |
 | YOUNES | Collection server TLS, its clients (H6, H10, H12) and Postgres (DRAFT-43) |
 | KUMAR | Encounter server TLS, its clients (H6–H8, H10) and Postgres (DRAFT-44) |
 
@@ -214,6 +225,9 @@ Run for **every hop H4–H12** with test-only keys and certificates generated in
 | TLS 1.0 / 1.1 client hello | Rejected |
 | Container runtime check | `pki-init` and every consumer run non-root; a server can't read another server's key volume |
 | Missing or unreadable pin file | Client fails to start |
+| **Expired certificate that is itself the pinned trust anchor** | Rejected by the wrapper's own validity check, for every JVM client |
+| **Running stack: rotate one server with `rotate.sh` while all containers are up** | Every client of that server restarts and connects with the new certificate; none keeps accepting the old one; nothing that didn't change is restarted |
+| Running stack: certificate changed **without** `rotate.sh` (only `pki-init` re-run) | Documented as unsupported; the test confirms running clients still use the old pins, which is why `rotate.sh` is required |
 | Repository scan (§6.3) | No private keys or keystores tracked; no insecure settings in deployment configuration |
 
 ## 11. Open questions and lab-specific unknowns
@@ -240,7 +254,7 @@ Run for **every hop H4–H12** with test-only keys and certificates generated in
 
 - More files than a single CA: one pin bundle per client container, rebuilt by `pki-init`.
 - Every JVM client needs the small pinning wrapper. I'll provide one reference implementation and test suite to keep it consistent.
-- Clients must restart (or reload their SSL bundle) after a rotation to pick up new pins.
+- Clients must restart after a rotation to pick up new pins. `rotate.sh` does that, so a plain `pki-init` re-run is not enough on a running stack.
 - Developers accept the Gateway certificate again after each Gateway rotation, checking the fingerprint.
 - Postgres key-permission handling needs a small start-command wrapper.
 
