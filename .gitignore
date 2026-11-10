@@ -8,6 +8,13 @@
 !.env.example
 !.env.*.example
 
+# Private keys, keystores and local PKI exports (see docs/architecture/adr-0002-certificate-and-trust.md)
+*.key
+*.p12
+*.pfx
+*.jks
+/.local-pki/
+
 # Generated build output and logs
 **/target/
 *.log
