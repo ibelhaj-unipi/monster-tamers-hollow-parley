@@ -1,0 +1,847 @@
+{
+  "info": {
+    "name": "Player reward settlement",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Run with the disposable PlayerRewardLiveTests fixture. Internal requests use bound Encounter service tokens; receipt fixtures come from a controlled HTTPS Collection server."
+  },
+  "item": [
+    {
+      "name": "Missing authentication",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter1}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter1}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command1}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Player credentials cannot settle rewards",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{publicToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter1}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter1}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command1}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Signed actor must match player",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{otherActorToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter1}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter1}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command1}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject arbitrary Standing fields",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter1}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter1}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command1WithAmount}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sequence gap does not mutate state",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter3}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter3}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command3}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(409));",
+              "pm.test(\"Retryable sequence gap\", () => {const e=pm.response.json();pm.expect(e.code).to.eql(\"SEQUENCE_GAP\");pm.expect(e.retryable).to.eql(true);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Missing Collection receipt blocks settlement",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{missingEncounter}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{missingEncounter}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{missingCommand}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(503));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Collection receipt binding mismatch",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{badEncounter}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{badEncounter}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{badCommand}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Apply Accord once",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter1}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter1}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command1}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(201));",
+              "const r=pm.response.json();",
+              "pm.test(\"Accord adds ten Standing\",()=>{pm.expect(r.baseStanding).to.eql(\"10\");pm.expect(r.bonusStanding).to.eql(\"0\");pm.expect(r.standingAfter).to.eql(\"10\");});",
+              "pm.collectionVariables.set(\"receipt1\", JSON.stringify(r));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Replay returns original Accord receipt",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter1}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter1}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command1}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Original immutable receipt\",()=>pm.expect(pm.response.json()).to.deep.eql(JSON.parse(pm.collectionVariables.get(\"receipt1\"))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Conflicting replay is rejected",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter1}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter1}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command1Changed}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Apply verified maximum-Bond entitlement",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter2}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter2}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command2}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(201));",
+              "const r=pm.response.json();",
+              "pm.test(\"Flawless tier two plus bonus\",()=>{pm.expect(r.baseStanding).to.eql(\"30\");pm.expect(r.bonusStanding).to.eql(\"5\");pm.expect(r.standingAfter).to.eql(\"45\");pm.expect(r.rankAfter).to.eql(2);});",
+              "pm.collectionVariables.set(\"receipt2\", JSON.stringify(r));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Bonus replay remains stable",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter2}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter2}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command2}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Bonus is not repeated\",()=>pm.expect(pm.response.json()).to.deep.eql(JSON.parse(pm.collectionVariables.get(\"receipt2\"))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read committed receipt",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{readToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter2}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter2}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Persisted receipt\",()=>pm.expect(pm.response.json()).to.deep.eql(JSON.parse(pm.collectionVariables.get(\"receipt2\"))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Another actor cannot read receipt",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{otherReadToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter2}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter2}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Truce advances progression",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter3}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter3}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command3}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(201));",
+              "pm.test(\"Truce tier three adds nine\",()=>{const r=pm.response.json();pm.expect(r.totalStanding).to.eql(\"9\");pm.expect(r.standingAfter).to.eql(\"54\");});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rebuff records zero reward",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/internal/v1/encounter-standing/{{encounter4}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "internal",
+            "v1",
+            "encounter-standing",
+            "{{encounter4}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{{command4}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(201));",
+              "pm.test(\"Zero receipt advances sequence\",()=>{const r=pm.response.json();pm.expect(r.totalStanding).to.eql(\"0\");pm.expect(r.resultSeq).to.eql(\"4\");pm.expect(r.standingAfter).to.eql(\"54\");});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Service credentials cannot provision a player",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{writeToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/players/me",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "players",
+            "me"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Player reads settled state",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{publicToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/players/me/state",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "players",
+            "me",
+            "state"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected HTTP status\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Standing and derived Rank\",()=>{const s=pm.response.json();pm.expect(s.standing).to.eql(\"54\");pm.expect(s.rank).to.eql(2);});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

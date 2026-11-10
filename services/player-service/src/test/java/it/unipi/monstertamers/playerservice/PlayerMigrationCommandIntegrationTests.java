@@ -76,7 +76,7 @@ class PlayerMigrationCommandIntegrationTests {
 				SELECT pg_get_userbyid(relowner)
 				FROM pg_class WHERE relname = 'flyway_schema_history'
 				""")).isEqualTo(MIGRATION_USER);
-		assertThat(queryLong("SELECT count(*) FROM player_service.flyway_schema_history")).isEqualTo(2L);
+		assertThat(queryLong("SELECT count(*) FROM player_service.flyway_schema_history")).isEqualTo(3L);
         assertThat(queryLong("SELECT count(*) FROM player_service.player_state WHERE player_id = '" + existingPlayer + "' AND standing = 0 AND charter IS NULL")).isEqualTo(1L);
 
 		assertThat(queryLong("SELECT count(*) FROM pg_namespace WHERE nspname = 'unrelated_schema'")).isZero();
