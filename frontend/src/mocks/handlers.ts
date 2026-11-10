@@ -6,6 +6,11 @@ import type { Charter, ErrorCode, ErrorResponse, PlayerState } from '@/api/types
  * docs/api/gateway.openapi.yaml. Used by `npm run dev:mock` and the tests.
  * It is NOT game logic: it only mimics documented responses so the UI can be
  * built before the real services exist.
+ *
+ * PROVISIONAL: the onboarding behaviour here (PENDING for two polls, then
+ * READY; `rulesVersion` "v1.0") is a placeholder. It must be replaced once the
+ * Player/Collection starter-receipt flow and the rules/policy-version contract
+ * are agreed. Passing tests against this mock do not verify that flow.
  */
 
 const CHARTERS: readonly Charter[] = ['DROVER', 'WAYFINDER', 'MEDIATOR']

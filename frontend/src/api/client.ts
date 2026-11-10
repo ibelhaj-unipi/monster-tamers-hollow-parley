@@ -59,17 +59,25 @@ export interface ApiResponse<T> {
 
 const API_PREFIX = '/api/v1/'
 
+/**
+ * Anything URL parsing could normalize into a different path: dot segments
+ * (`.`/`..`, plain or percent-encoded), backslashes (treated as `/` by URL
+ * parsing), encoded slashes, and query/fragment markers (use `query` instead).
+ */
+const UNSAFE_PATH = /(^|\/)(\.|%2e){1,2}(\/|$)|%2e|%2f|%5c|\\|[?#]/i
+
 export function buildGatewayUrl(
   gatewayOrigin: string,
   path: string,
   query?: RequestOptions['query'],
 ): URL {
-  if (!path.startsWith(API_PREFIX)) {
-    throw new Error(`Refusing to call "${path}": only Gateway ${API_PREFIX}* paths are allowed.`)
+  if (!path.startsWith(API_PREFIX) || UNSAFE_PATH.test(path)) {
+    throw new Error(`Refusing to call "${path}": only plain Gateway ${API_PREFIX}* paths are allowed.`)
   }
   const url = new URL(path, gatewayOrigin)
-  if (url.origin !== gatewayOrigin) {
-    throw new Error(`Refusing to call "${url.origin}": only the Gateway origin is allowed.`)
+  // Check the *normalized* result too: it must be exactly the path we were given.
+  if (url.origin !== gatewayOrigin || url.pathname !== path || !url.pathname.startsWith(API_PREFIX)) {
+    throw new Error(`Refusing to call "${url.href}": only plain Gateway ${API_PREFIX}* paths are allowed.`)
   }
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined) url.searchParams.set(key, String(value))

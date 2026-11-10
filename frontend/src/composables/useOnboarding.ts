@@ -4,7 +4,10 @@ import type { PlayerState } from '@/api/types'
 import { useServices } from '@/services'
 import { toApiError } from './useAccount'
 
-/** Used only if Player doesn't report `rulesVersion` yet (not implemented upstream). */
+/**
+ * PROVISIONAL: used only if Player doesn't report `rulesVersion` yet (not
+ * implemented upstream). Remove once the rules/policy-version contract is agreed.
+ */
 export const FALLBACK_RULES_VERSION = 'v1.0'
 
 export interface OnboardingOptions {

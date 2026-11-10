@@ -32,6 +32,29 @@ describe('buildGatewayUrl', () => {
   ])('refuses %s', (_label, path) => {
     expect(() => buildGatewayUrl(GATEWAY, path)).toThrow(/Refusing/)
   })
+
+  // Paths that start with /api/v1/ but normalize somewhere else.
+  it.each([
+    ['dot-dot segments', '/api/v1/../../internal/v1/test'],
+    ['a trailing dot-dot', '/api/v1/players/..'],
+    ['a single-dot segment', '/api/v1/./players/me'],
+    ['encoded dot-dot', '/api/v1/%2e%2e/%2e%2e/internal/v1/test'],
+    ['mixed-case encoded dot-dot', '/api/v1/%2E%2e/internal/v1/test'],
+    ['half-encoded dot-dot', '/api/v1/.%2e/internal/v1/test'],
+    ['backslash traversal', '/api/v1/..\\..\\internal\\v1\\test'],
+    ['a backslash separator', '/api/v1\\..\\internal/v1/test'],
+    ['an encoded slash', '/api/v1/players%2f..%2f..%2finternal'],
+    ['an encoded backslash', '/api/v1/players%5c..%5cinternal'],
+    ['an embedded query string', '/api/v1/species?limit=5'],
+    ['an embedded fragment', '/api/v1/species#x'],
+  ])('refuses %s', (_label, path) => {
+    expect(() => buildGatewayUrl(GATEWAY, path)).toThrow(/Refusing/)
+  })
+
+  it('accepts ordinary API paths with IDs', () => {
+    const id = '7d4f6a2e-1c3b-4f5a-9e8d-2b6c0a1f3e47'
+    expect(buildGatewayUrl(GATEWAY, `/api/v1/encounters/${id}`).pathname).toBe(`/api/v1/encounters/${id}`)
+  })
 })
 
 describe('createApiClient', () => {
@@ -52,6 +75,15 @@ describe('createApiClient', () => {
     expect(headers.get('Idempotency-Key')).toBe('key-1')
     expect(headers.get('Content-Type')).toBe('application/json')
     expect(init!.body).toBe('{"rulesVersion":"v1.0"}')
+  })
+
+  it('never sends a request (or the token) for a traversal path', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({}))
+    const err = await clientWith(fetchImpl)
+      .request('/api/v1/../../internal/v1/encounter-standing/x', { method: 'PUT', body: {} })
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 
   it('omits Authorization when signed out', async () => {

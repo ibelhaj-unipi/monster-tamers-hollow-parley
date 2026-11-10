@@ -23,6 +23,8 @@ npm run dev:mock
 
 Open http://localhost:5173. A "Mock API" badge shows in the header. Sign-in is simulated, and the Player routes are answered in the browser following `docs/api/gateway.openapi.yaml`. Nothing leaves your machine.
 
+> **The mock is provisional.** Its onboarding behaviour (pending, then ready after two polls) and the `v1.0` rules version are placeholders until the Player/Collection starter-receipt flow and the rules/policy-version contract are agreed. Tests against the mock check the UI, not that flow. Real Keycloak login and registration, and browser certificate trust, still need integration tests against the real stack (DRAFT-23, DRAFT-30).
+
 **Against the real Gateway** (once DRAFT-48 brings up the Gateway and Keycloak):
 
 ```sh
@@ -40,13 +42,15 @@ npm test
 npm run build
 ```
 
+CI runs the same checks (`.github/workflows/frontend.yml`) and also fails if `src/api/schema.d.ts` no longer matches the Gateway spec. After changing `docs/api/gateway.openapi.yaml`, run `npm run gen:api` and commit the result.
+
 `npm run build` produces `dist/` for the real Gateway. The mock Gateway and its service worker are left out of it; they're only built with `--mode mock`.
 
 ## How it's put together
 
 | Path | What |
 |---|---|
-| `src/api/client.ts` | The only code that calls the backend. It refuses anything that isn't `https://<gateway>/api/v1/...`, sends the bearer token and `Idempotency-Key`, sends no cookies, and turns the shared error format into `ApiError`. |
+| `src/api/client.ts` | The only code that calls the backend. It refuses anything that isn't a plain `https://<gateway>/api/v1/...` path (no `..`/`.` segments, encoded dots or slashes, or backslashes, checked both before and after URL normalization), sends the bearer token and `Idempotency-Key`, sends no cookies, and turns the shared error format into `ApiError`. |
 | `src/api/schema.d.ts` | Types generated from the Gateway spec. Run `npm run gen:api` after the spec changes. |
 | `src/api/player.ts` | Player operations from the spec. |
 | `src/auth/oidcAuth.ts` | Keycloak sign-in: Authorization Code + PKCE, tokens in memory only, silent sign-in after reload (ADR-0001 §7). |
