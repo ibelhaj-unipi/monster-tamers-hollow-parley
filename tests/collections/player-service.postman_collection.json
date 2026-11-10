@@ -1,0 +1,411 @@
+{
+  "info": {
+    "name": "Player Service — self-profile component checks",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "DRAFT-34 artifact only. Supports TR-07/08/09/17 and US-01/05; does not complete these requirements. Runtime NOT TESTED: current Player stack has no HTTPS endpoint. Use controlled external JWT fixtures and disposable data; see README.md."
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "validToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "malformedToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "wrongIssuerToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "wrongAudienceToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "expiredToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "futureToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "invalidSignatureToken",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "function block(message) {",
+          "    pm.execution.skipRequest();",
+          "    throw new Error(message);",
+          "}",
+          "const baseUrl = pm.variables.get('baseUrl');",
+          "if (typeof baseUrl !== 'string' || !/^https:\\/\\/[^/?#@\\s]+(?::[0-9]+)?$/.test(baseUrl)) {",
+          "    block('Set baseUrl to an HTTPS origin without credentials, path, query or trailing slash.');",
+          "}",
+          "const tokenVariable = pm.request.headers.get('X-Collection-Token-Variable');",
+          "pm.request.headers.remove('X-Collection-Token-Variable');",
+          "if (tokenVariable) {",
+          "    const token = pm.variables.get(tokenVariable);",
+          "    if (typeof token !== 'string' || token.trim() === '' || /[\\r\\n]/.test(token)) {",
+          "        block('Missing or invalid local fixture variable: ' + tokenVariable);",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Provision authenticated self profile",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Collection-Token-Variable",
+            "value": "validToken"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{validToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.unset('firstPlayerId');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+              "pm.test('Returns the self-profile Location', function () {",
+              "    pm.expect(pm.response.headers.get('Location')).to.eql('/api/v1/players/me');",
+              "});",
+              "const profile = pm.response.json();",
+              "pm.test('Returns a UUID playerId and nullable string displayName', function () {",
+              "    pm.expect(profile).to.have.property('playerId');",
+              "    pm.expect(profile.playerId).to.be.a('string');",
+              "    pm.expect(profile.playerId).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);",
+              "    pm.expect(profile).to.have.property('displayName');",
+              "    pm.expect(profile.displayName === null || typeof profile.displayName === 'string').to.eql(true);",
+              "});",
+              "if (pm.response.code === 201 && typeof profile.playerId === 'string') { pm.collectionVariables.set('firstPlayerId', profile.playerId); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Repeat provisioning with the same identity",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Collection-Token-Variable",
+            "value": "validToken"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{validToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+              "pm.test('Returns the self-profile Location', function () {",
+              "    pm.expect(pm.response.headers.get('Location')).to.eql('/api/v1/players/me');",
+              "});",
+              "const profile = pm.response.json();",
+              "pm.test('Returns a UUID playerId and nullable string displayName', function () {",
+              "    pm.expect(profile).to.have.property('playerId');",
+              "    pm.expect(profile.playerId).to.be.a('string');",
+              "    pm.expect(profile.playerId).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);",
+              "    pm.expect(profile).to.have.property('displayName');",
+              "    pm.expect(profile.displayName === null || typeof profile.displayName === 'string').to.eql(true);",
+              "});",
+              "pm.test('Repeated provisioning preserves identity', function () {",
+              "    const original = pm.collectionVariables.get('firstPlayerId');",
+              "    pm.expect(original, 'Run the first provisioning request in this run').to.be.a('string').and.not.empty;",
+              "    pm.expect(profile.playerId).to.eql(original);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Reject missing bearer token",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects the request with 401', function () { pm.response.to.have.status(401); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Reject malformed token",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Collection-Token-Variable",
+            "value": "malformedToken"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{malformedToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects the request with 401', function () { pm.response.to.have.status(401); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Reject wrong issuer",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Collection-Token-Variable",
+            "value": "wrongIssuerToken"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{wrongIssuerToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects the request with 401', function () { pm.response.to.have.status(401); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Reject wrong audience",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Collection-Token-Variable",
+            "value": "wrongAudienceToken"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{wrongAudienceToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects the request with 401', function () { pm.response.to.have.status(401); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Reject expired token",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Collection-Token-Variable",
+            "value": "expiredToken"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{expiredToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects the request with 401', function () { pm.response.to.have.status(401); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 Reject future nbf",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Collection-Token-Variable",
+            "value": "futureToken"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{futureToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects the request with 401', function () { pm.response.to.have.status(401); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 Reject invalid signature",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Collection-Token-Variable",
+            "value": "invalidSignatureToken"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/players/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{invalidSignatureToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects the request with 401', function () { pm.response.to.have.status(401); });"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
