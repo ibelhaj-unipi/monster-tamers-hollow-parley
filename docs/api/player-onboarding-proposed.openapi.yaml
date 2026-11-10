@@ -1,0 +1,57 @@
+openapi: 3.1.0
+info:
+  title: Player onboarding source record proposal
+  version: 0.1.0
+  description: >-
+    PROPOSED consumer coordination for ADR-0001 revision 2. No runtime endpoint
+    is implemented. Collection agreement is required before use. Public start
+    remains the proposal in Gateway PR 7; production wiring is deferred.
+servers:
+  - url: https://player-service:8443
+paths:
+  /internal/v1/players/{playerId}/onboarding:
+    get:
+      operationId: readOnboardingSourceRecord
+      description: >-
+        Collection-only authenticated source lookup. Requires validated service
+        JWT issuer, signature, timestamps, player-service audience, Collection
+        azp and resource_access.player-service.roles onboarding:read, with
+        configured caller identity. No grant or callback occurs on this GET.
+        Never exposed through Gateway. No record returns 404; the Collection
+        effect maps absent source context to 403 and applies no effect.
+      security:
+        - serviceJwt: []
+      parameters:
+        - name: playerId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Persisted immutable onboarding intent with Charter prerequisite verified.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingSource'
+        '401': {description: Invalid or missing service authentication.}
+        '403': {description: Wrong caller or role.}
+        '404': {description: No onboarding intent for this player.}
+        '503': {description: Player persistence unavailable; retryable.}
+components:
+  securitySchemes:
+    serviceJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    OnboardingSource:
+      type: object
+      additionalProperties: false
+      required: [playerId, grantId, rulesVersion, starterPolicyDigest, charterSelected, requested]
+      properties:
+        playerId: {type: string, format: uuid}
+        grantId: {type: string, format: uuid}
+        rulesVersion: {type: string, minLength: 1, maxLength: 256}
+        starterPolicyDigest: {type: string, pattern: '^[0-9a-f]{64}$'}
+        charterSelected: {type: boolean, const: true}
+        requested: {type: boolean, const: true}
