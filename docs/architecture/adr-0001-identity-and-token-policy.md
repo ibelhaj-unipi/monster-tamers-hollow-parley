@@ -2,7 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | PROPOSED — awaiting team approval (DRAFT-22) |
+| **Status** | PROPOSED, revision 2 — awaiting team approval (DRAFT-22) |
+| **Revision 2 (2026-11-10)** | After IHEB's review on PR #5: added actor/result binding for internal operations (§5.1), separated today's Player validation from this policy (§4, §6.1), and specified trusted proxy-header handling (§4.1) |
 | **Owner** | ASAD (Workstream D — Gateway/Keycloak/Vue) |
 | **Required reviewers** | IHEB (Player identity mapping, integration), YOUNES and KUMAR (service-to-service authorization) |
 | **Requirements** | RED US-01, US-02; YELLOW US-05; TR-05, TR-15, TR-17 |
@@ -22,6 +23,7 @@ The professor's requirements (TR-17) call for OAuth2 authentication with JWT aut
 Current state (`main` `f1469a8`):
 
 - Player Service is a stateless Spring resource server. It requires a nonblank `sub` and configures `issuer-uri`, `jwk-set-uri` and `audiences` from `PLAYER_OIDC_*` environment variables.
+- Player does **not** yet enforce this ADR's timestamp policy. IHEB reproduced that a signed token with neither `exp` nor `iat`, and a token that expired 45 seconds earlier, both still get `201` from profile provisioning. Closing that gap is assigned in §6.1.
 - Player provisions identity from **`(iss, sub)`** (`PlayerProfileService.provision(issuer, subject)`). The issuer string is therefore part of every player's identity key.
 - No identity provider, Gateway or frontend exists yet. `.env.example` has placeholder OIDC values only.
 
@@ -32,8 +34,9 @@ Current state (`main` `f1469a8`):
 3. **Pinned public issuer:** `https://localhost:8443/auth/realms/hollow-parley`. It is a permanent identifier and must never change after the first player is provisioned.
 4. **User tokens are relayed, not exchanged.** The Gateway validates the user access token and forwards it unchanged. Each service validates it again (issuer, signature, expiry, its own audience).
 5. **Service-to-service calls use client-credentials tokens** issued to each calling service. Internal routes require the recipient's audience **and** a specific client role that no user token can carry.
-6. **Vue is a public OIDC client** using Authorization Code + PKCE (S256), with tokens held in memory only.
-7. **Passwords never reach our services.** Registration (US-01) and login (US-02) happen on Keycloak's own pages over HTTPS. Keycloak stores and verifies credentials.
+6. **A service token proves who is calling, not on whose behalf.** Every internal effect is also bound to its originating player and encounter: the recipient re-reads the authoritative admission or result from the owning service and checks it matches (§5.1).
+7. **Vue is a public OIDC client** using Authorization Code + PKCE (S256), with tokens held in memory only.
+8. **Passwords never reach our services.** Registration (US-01) and login (US-02) happen on Keycloak's own pages over HTTPS. Keycloak stores and verifies credentials.
 
 ## 3. Identity provider
 
@@ -65,7 +68,7 @@ Gateway ──/api/v1/**──► Player / Collection / Encounter   (HTTPS, veri
 Services ──JWKS (backchannel)──► https://keycloak:8443/auth/realms/hollow-parley/protocol/openid-connect/certs
 ```
 
-- Keycloak runs with relative path `/auth` (`KC_HTTP_RELATIVE_PATH=/auth`). Its public hostname is pinned to `https://localhost:8443/auth` (`KC_HOSTNAME`), and the Gateway forwards `X-Forwarded-*` headers.
+- Keycloak runs with relative path `/auth` (`KC_HTTP_RELATIVE_PATH=/auth`). Its public hostname is pinned to `https://localhost:8443/auth` (`KC_HOSTNAME`). Proxy headers are handled as in §4.1; the Gateway never passes client-supplied values through.
 - Backchannel requests from services use the internal Docker hostname (`KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true`). Keycloak's port is **not** published to the host.
 - The Gateway does **not** apply JWT authentication to `/auth/**`. It forwards only Keycloak's public realm endpoints (`/auth/realms/hollow-parley/**`, `/auth/resources/**`) and **blocks the admin console and admin API** (`/auth/admin/**`).
 
@@ -77,7 +80,16 @@ Services ──JWKS (backchannel)──► https://keycloak:8443/auth/realms/hol
 | `jwk-set-uri` | `https://keycloak:8443/auth/realms/hollow-parley/protocol/openid-connect/certs` | Where signing keys are fetched |
 | `audiences` | the service's own audience (§5) | `aud` check |
 
-When `jwk-set-uri` is set, Spring Boot builds the decoder from it and validates `iss` against `issuer-uri` without OIDC discovery. Player already exposes exactly these three settings (`PLAYER_OIDC_ISSUER`, `PLAYER_OIDC_JWK_SET_URI`, `PLAYER_OIDC_AUDIENCE`), so **Player needs configuration values only, not code changes**.
+When `jwk-set-uri` is set, Spring Boot builds the decoder from it and validates `iss` against `issuer-uri` without OIDC discovery. Player already exposes exactly these three settings (`PLAYER_OIDC_ISSUER`, `PLAYER_OIDC_JWK_SET_URI`, `PLAYER_OIDC_AUDIENCE`), so **the issuer, key-location and audience wiring needs configuration values only**. This does not cover the rest of this ADR's validation policy: required `exp`/`iat`, clock skew and internal-route rules need Player code changes (§6.1).
+
+### 4.1 Proxy headers (Gateway → Keycloak)
+
+Keycloak trusts proxy headers to work out the client's address, scheme and host, and uses them in brute-force detection and redirect decisions. A client must never be able to set them.
+
+- **The Gateway removes every inbound `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port` and `X-Real-IP` header** from browser requests, then sets `X-Forwarded-*` itself from the actual connection (client IP, `https`, `localhost:8443`). It never appends to a client-supplied chain.
+- **Keycloak** runs with `KC_PROXY_HEADERS=xforwarded` (matching what the Gateway sets) and `KC_PROXY_TRUSTED_ADDRESSES` limited to the Gateway's address on the internal network. Headers from any other source are ignored.
+- **Services** don't use forwarded headers for any decision. Identity comes only from tokens.
+- This follows Keycloak's reverse-proxy guidance (https://www.keycloak.org/server/reverseproxy), which requires the proxy to set and overwrite these headers. A forged-header test is in §12.
 
 **Issuer permanence:** because Player keys identity on `(iss, sub)`, changing the issuer string (host, port, path or realm name) would orphan every existing player. Any change needs a documented migration approved by IHEB.
 
@@ -93,7 +105,7 @@ When `jwk-set-uri` is set, Spring Boot builds the decoder from it and validates 
 | `hollow-parley-web` | public | Authorization Code + PKCE S256 | Vue | `hollow-parley-gateway`, `player-service`, `collection-service`, `encounter-service` (audience mappers) |
 | `player-service` | confidential | client credentials | Player → Collection | `collection-service` |
 | `encounter-service` | confidential | client credentials | Encounter → Collection, Player | `collection-service`, `player-service` |
-| `collection-service` | confidential | — (resource only, unless a later contract needs outbound calls) | — | — |
+| `collection-service` | confidential | client credentials | Collection → Encounter, Player (binding lookups, §5.1) | `encounter-service`, `player-service` |
 | `hollow-parley-gateway` | bearer-only (audience) | — | — | — |
 
 **Internal roles.** These are client roles on the *recipient*, granted only to the *caller's* service account. They map one-to-one to the internal operations in rulebook §8.3.
@@ -107,21 +119,60 @@ When `jwk-set-uri` is set, Spring Boot builds the decoder from it and validates 
 | player-service | `player-snapshot:create` | `encounter-service` | `POST /internal/v1/player-snapshots` |
 | player-service | `standing:write` | `encounter-service` | `PUT /internal/v1/encounter-standing/{encounterId}` |
 | player-service | `standing-receipt:read` | `encounter-service` | `GET /internal/v1/encounter-standing/{encounterId}` |
+| player-service | `onboarding:read` | `collection-service` | `GET /internal/v1/players/{playerId}/onboarding` (**new**, §5.1) |
+| encounter-service | `admission:read` | `collection-service`, `player-service` | `GET /internal/v1/admissions/{encounterId}` (**new**, §5.1) |
+| encounter-service | `result:read` | `collection-service`, `player-service` | `GET /internal/v1/results/{encounterId}` (**new**, §5.1) |
+
+The three **new** read-only routes are proposals that the owning service has to accept (§10, Q3 and Q6).
 
 **Authorization rules every service enforces:**
 
-- **`/api/v1/**`:** valid user token with the service's audience. The player is derived from `(iss, sub)` through Player's mapping, never from a body, path or header. A request for another player's resource gets the uniform public `404 RESOURCE_NOT_FOUND`.
-- **`/internal/v1/**`:** valid token with the service's audience **and** the exact role listed above in `resource_access.<recipient>.roles`. User tokens never carry these roles, so a user token gets `403`, even though user tokens also list the service audiences.
+- **`/api/v1/**`:** a valid **user** token with the service's audience **and** `azp = hollow-parley-web`. The `azp` check matters: a service's client-credentials token can carry the same audience, and must still be rejected on public routes (`401`). The player is derived from `(iss, sub)` through Player's mapping, never from a body, path or header. A request for another player's resource gets the uniform public `404 RESOURCE_NOT_FOUND`.
+- **`/internal/v1/**`:** a valid **service** token with the service's audience, `azp` equal to the expected calling client, **and** the exact role listed above in `resource_access.<recipient>.roles`. User tokens never carry these roles, so a user token gets `403`, even though user tokens also list the service audiences.
+- **Effect routes also pass the binding check in §5.1.** Caller identity alone is not enough.
 - **Unsigned headers** (`X-Player-Id`, etc.) are never trusted for identity.
+
+### 5.1 Actor and result binding for internal operations
+
+A service token shows **which service** is calling and **which operation** it may call. It doesn't show that the `playerId`, `encounterId` or result in the request body really belong together. Rulebook §8.1 requires protected actor context, and §7 requires each effect to be bound to the exact player, result and receipt.
+
+**Chosen: authenticated lookup at the source of truth.** Before applying any internal effect, the recipient re-reads the authoritative record from the service that owns it and checks that the request matches it field by field. Request bodies are treated as claims to verify, never as facts.
+
+- The lookup goes to the **configured origin** of the owning service, never to a URL from the request, using the recipient's own service token and a `*:read` role from the table above.
+- This is the same pattern rulebook §7.2 step 5 already uses for Player verifying the Collection receipt. It only extends it to every effect.
+
+| Internal effect | Caller | Recipient looks up | Must match |
+|---|---|---|---|
+| `PUT …/starter-grant` | Player | Player `GET /internal/v1/players/{playerId}/onboarding` | `playerId`, `grantId`, `rulesVersion`, `starterPolicyDigest`; onboarding requested and Charter chosen |
+| `POST /internal/v1/team-snapshots` | Encounter | Encounter `GET /internal/v1/admissions/{encounterId}` | `playerId`, `encounterId`, `expectedTeamVersion`, `rulesVersion`; admission still pending |
+| `POST /internal/v1/player-snapshots` | Encounter | Encounter `GET /internal/v1/admissions/{encounterId}` | `playerId`, `encounterId`, `tier`, `rulesVersion`; admission still pending |
+| `PUT …/encounter-captures/{encounterId}` | Encounter | Encounter `GET /internal/v1/results/{encounterId}` | `playerId`, `encounterId`, `resultSeq`, `resultDigest`, `rulesVersion`, `policyDigest`, `outcome`, `tier`, `speciesId` |
+| `PUT …/encounter-standing/{encounterId}` | Encounter | Encounter `GET /internal/v1/results/{encounterId}` **and** Collection `GET …/encounter-captures/{encounterId}` | All result fields above, plus `collectionReceiptId` and `collectionReceiptDigest` (rulebook §7.2 step 5) |
+
+**Outcomes of the check** (to agree with the owners; all use the §8.1 error envelope and apply no effect):
+
+| Situation | Response |
+|---|---|
+| Referenced admission/result/onboarding doesn't exist | `403 FORBIDDEN`, not retryable |
+| Exists but a field differs from the request | `409 KEY_CONFLICT`, not retryable |
+| Owning service unreachable or times out | `503 DEPENDENCY_UNAVAILABLE`, retryable |
+| Matches | Continue to the normal idempotency/sequence checks |
+
+**Read routes** (`GET …-receipt`, `GET …/admissions`, `GET …/results`) return only the one record named in the path to a caller holding the matching `*:read` role, and never list records.
+
+**Alternatives considered:**
+
+- **Forwarding the user's token as actor proof.** Rejected: settlement runs after the result commits and can retry long after the 5-minute user token has expired (rulebook §7.2).
+- **Encounter-signed actor assertions (JWS).** Possible, but it adds a second signing key to manage and rotate. Recipients would still have to trust Encounter's assertion, which is no stronger than reading Encounter's record directly. We can revisit it if lookup latency becomes a problem.
 
 **Why relay instead of token exchange.** Multi-audience user tokens mean a user token accepted by one service is accepted by the others for **that same user's** public routes. This is the same authority the Gateway already grants that user, and internal effects stay protected by role checks. Token exchange (narrowing `aud` per hop) adds Keycloak configuration and a network round-trip per request for little gain at this scale. We can revisit it if the course's security lab requires per-hop audience narrowing.
 
 **Gateway responsibilities:**
 
-- Validate the user token on `/api/v1/**` (issuer, signature, expiry, `aud` contains `hollow-parley-gateway`) and reject early with `401` in the §8.1 error envelope.
+- Validate the user token on `/api/v1/**` (issuer, signature, `exp`/`iat` with skew, `aud` contains `hollow-parley-gateway`, `azp = hollow-parley-web`) and reject early with `401` in the §8.1 error envelope.
 - Forward `Authorization` unchanged.
 - Never forward `/internal/**` from outside (see DRAFT-21).
-- Strip any client-supplied identity headers.
+- Strip any client-supplied identity headers, and handle proxy headers as in §4.1.
 
 The Gateway is not an authorization authority for game rules. Services still validate every token themselves (defence in depth).
 
@@ -135,8 +186,21 @@ The Gateway is not an authorization authority for game rules. Services still val
 | SSO session idle / max | 30 min / 10 h | Usable play session without permanent login |
 | Refresh tokens | Enabled for `hollow-parley-web`, **rotation on**, reuse = 0 (a reused refresh token revokes the session) | Detects stolen refresh tokens |
 | Clock skew tolerance | 30 s at Gateway and services | Container clock drift |
-| Required claims | `iss` (exact), `sub` (nonblank), `aud`, `exp`, `iat`; `nbf` honoured if present | Matches DRAFT-23 negative-token matrix |
+| Required claims | `iss` (exact), `sub` (nonblank), `aud`, `azp`, `exp`, `iat`; `nbf` honoured if present. A token **missing** `exp` or `iat` is rejected, not treated as non-expiring | Matches DRAFT-23 negative-token matrix |
 | `alg=none` / HS* tokens | Rejected | Only RS256 keys from JWKS are trusted |
+
+### 6.1 What Player enforces today vs. this policy
+
+Spring's default resource-server validation checks `exp`/`nbf` only **when present** and doesn't require `iat`. IHEB confirmed this on `main` `f1469a8`: tokens without `exp`/`iat`, and a token expired 45 seconds earlier, still get `201`. So this ADR's timestamp policy is **not** in place yet, and needs code as well as configuration.
+
+| Work | Owner | Task |
+|---|---|---|
+| Require `exp` and `iat`; set clock skew to exactly 30 s; require `azp = hollow-parley-web` on `/api/v1/**` | IHEB (Player) | DRAFT-23 |
+| Tests: missing `exp`, missing `iat`, expired by 31 s (reject), expired by 29 s (accept), `iat` in the future beyond skew, wrong `azp`, service token on a public route | IHEB (Player) | DRAFT-23 |
+| The same validator rules in Collection and Encounter | YOUNES, KUMAR | DRAFT-23 (shared checklist) |
+| The same rules at the Gateway | ASAD | DRAFT-23 |
+
+This documentation PR changes no runtime code. The rows above are the implementation plan.
 
 **Key rotation:**
 
@@ -193,7 +257,8 @@ ENCOUNTER_SERVICE_CLIENT_SECRET=replace_with_local_secret
 |---|---|---|---|
 | Q1 | Does the course Access Security lab mandate a specific IdP, flow or password-handling scheme that differs from this ADR? The lab specification isn't in the repository. | All four, using course copies | Final TR-17 compliance |
 | Q2 | Is routing Keycloak through the Gateway (`/auth`) acceptable, or does the team prefer the §4 fallback? Must be settled before any shared environment provisions players. | ASAD + IHEB | DRAFT-48 |
-| Q3 | Does Collection need outbound service calls (e.g. to Player)? If so, add a client and roles. | YOUNES | DRAFT-49 |
+| Q3 | §5.1 gives Collection outbound calls (binding lookups to Encounter and Player), so it now has a client. **YOUNES:** OK with doing these lookups before each effect? **IHEB:** OK with adding `GET /internal/v1/players/{playerId}/onboarding`? | YOUNES, IHEB | DRAFT-49, DRAFT-33 |
+| Q6 | **KUMAR:** OK with Encounter exposing read-only `GET /internal/v1/admissions/{encounterId}` and `GET /internal/v1/results/{encounterId}` for the §5.1 binding checks? | KUMAR | DRAFT-50 |
 | Q4 | Final Vue dev origin and port (`http://localhost:5173`?). It is needed for exact redirect URIs and CORS. | ASAD | DRAFT-24 |
 | Q5 | Should US-05 include an account deletion or export path? It isn't in the RED/YELLOW scope as paraphrased; confirm against the Project backlog. | IHEB | DRAFT-07 |
 
@@ -201,9 +266,9 @@ ENCOUNTER_SERVICE_CLIENT_SECRET=replace_with_local_secret
 
 **Positive**
 
-- No credential code in our services. Player works with configuration only.
+- No password or login code in our services. Issuer, key and audience wiring is configuration only, but timestamp and `azp` checks need small validator changes (§6.1).
 - A single origin for the browser satisfies TR-05, and CORS is limited to the Vue origin.
-- Internal effect routes can't be called with a user token, which satisfies rulebook §8.1.
+- Internal effect routes can't be called with a user token, and every effect is bound to its real player and result (§5.1), which satisfies rulebook §7 and §8.1.
 
 **Negative / risks**
 
@@ -211,6 +276,7 @@ ENCOUNTER_SERVICE_CLIENT_SECRET=replace_with_local_secret
 - Multi-audience user tokens are broader than strictly needed. This is mitigated by role-gated internal routes and short lifetimes.
 - The issuer is permanent. Changing the host or port later needs a Player identity migration.
 - Keycloak adds a container and a database to Compose, with startup ordering via health checks (DRAFT-48).
+- The §5.1 lookups add one internal round-trip per effect, plus three small read-only routes for their owners to build. Settlement is already asynchronous, so the latency doesn't block gameplay.
 
 ## 12. Verification plan (executed in DRAFT-23 / DRAFT-48)
 
@@ -220,17 +286,30 @@ Use a test-only issuer and JWKS in CI, with no real credentials.
 |---|---|
 | Valid user token, own resource | 200 |
 | Missing / malformed `Authorization` | 401, §8.1 envelope |
-| Expired, or `nbf` in the future beyond skew | 401 |
+| Expired by 31 s, or `nbf` in the future beyond skew | 401 |
+| Expired by 29 s (inside the 30 s skew) | 200 |
+| Token with no `exp` claim | 401 |
+| Token with no `iat` claim | 401 |
+| `iat` in the future beyond skew | 401 |
+| Service (client-credentials) token on a public `/api/v1/**` route | 401 (`azp` is not `hollow-parley-web`) |
+| User token with wrong `azp` | 401 |
 | Wrong `iss` (e.g. internal hostname issuer) | 401 |
 | Wrong `aud` (no service audience) | 401 |
 | Bad signature / unknown `kid` after refetch / `alg=none` / HS256 | 401 |
 | Blank `sub` | 401 (already enforced by Player) |
 | User token on `/internal/v1/**` | 403 |
 | Service token with audience but wrong role | 403 |
-| Service token with correct audience and role | 2xx |
+| Service token with correct audience and role, and a request matching the source record | 2xx |
+| Service token from the wrong calling client (`azp`), even with the role | 403 |
+| Internal effect with no actor context (missing `playerId` or `encounterId`) | 400 |
+| Internal effect for an admission/result that doesn't exist (forged actor) | 403, no effect applied |
+| Internal effect whose `playerId`, `resultSeq`, `resultDigest` or outcome differs from the source record (wrong player/result) | 409 `KEY_CONFLICT`, no effect applied |
+| Binding lookup target unreachable | 503 `DEPENDENCY_UNAVAILABLE`, retryable, no effect applied |
 | Another player's resource via `/api/v1/**` | 404 `RESOURCE_NOT_FOUND` |
 | External request to `/internal/**` or `/auth/admin/**` via Gateway | 404 at Gateway, never forwarded |
 | Spoofed `X-Player-Id` header | Ignored; identity from token only |
+| Browser sends forged `Forwarded` / `X-Forwarded-For` / `X-Forwarded-Host` / `X-Forwarded-Proto` | Gateway drops them and sets its own; Keycloak sees the real client address, so repeated failed logins from a forged address still trigger lockout |
+| Request reaches Keycloak with `X-Forwarded-*` from an address that isn't the Gateway | Headers ignored (`KC_PROXY_TRUSTED_ADDRESSES`) |
 | Key rotation (new active key, old passive) | Old and new tokens both accepted until old key disabled |
 | Log scan after test run | No token, secret or password values present |
 
