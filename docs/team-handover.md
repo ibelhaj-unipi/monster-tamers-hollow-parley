@@ -2,9 +2,9 @@
 
 ## Project And Gameplay Status
 
-Monster Tamers: Hollow Parley uses the official prepare → encounter → result → progress loop. The complete [owner-selected v1.0 rulebook](gameplay/hollow-parley-rules-v1-proposed.md) contains the ten-species content, exact gameplay calculations and cross-service reward protocol, with mathematical/document QA. Its status is **OWNER-SELECTED PROPOSAL — AWAITING FOUR-STUDENT APPROVAL**. Publication for team review does not approve gameplay or authorize implementation. The [original decision draft](gameplay/hollow-parley-specification-draft.md) remains an unchanged audit archive; earlier alternatives are not active v1.0 choices.
+Monster Tamers: Hollow Parley uses the official prepare → encounter → result → progress loop. The complete [owner-selected v1.0 rulebook](gameplay/hollow-parley-rules-v1-proposed.md) contains the ten-species content, exact gameplay calculations and cross-service reward protocol, with mathematical/document QA. Its status is **APPROVED BY PROJECT COORDINATOR — v1.0 DEVELOPMENT BASELINE**. Publication for team review does not approve gameplay or authorize implementation. The [original decision draft](gameplay/hollow-parley-specification-draft.md) remains an unchanged audit archive; earlier alternatives are not active v1.0 choices.
 
-The current implementation is a partial Player Service foundation: an authenticated self-profile endpoint, PostgreSQL persistence, a Flyway V1 schema, a one-shot migration command, a runtime-only database role for the long-running app, and focused tests. The local Compose stack has no Gateway; historical sibling-container TCP verification failed in the recovery environment, and no new runtime verification is claimed in this documentation change. No gameplay, Collection Service, Encounter Service, frontend, or complete-backend startup is implemented.
+Historical foundation before the 2026-11-10 Player milestone: the implementation was a partial Player Service foundation: an authenticated self-profile endpoint, PostgreSQL persistence, a Flyway V1 schema, a one-shot migration command, a runtime-only database role for the long-running app, and focused tests. The local Compose stack has no Gateway; historical sibling-container TCP verification failed in the recovery environment, and no new runtime verification is claimed in this documentation change. At that point no gameplay, Collection Service, Encounter Service, frontend, or complete-backend startup was implemented.
 
 ## Authoritative Requirements
 
@@ -99,7 +99,7 @@ Keep the three gates separate:
 
 ## Confirmed Four-Person Work Split
 
-The owner confirmed these responsibilities on 2026-11-08. GitHub usernames and issue assignments are not inferred. Complete owner-selected mechanics are available for review; formal four-student approval remains pending. Owners may prepare contracts and infrastructure without implementing unapproved gameplay.
+The owner confirmed these responsibilities on 2026-11-08. GitHub usernames and issue assignments are not inferred. Complete owner-selected mechanics are available for review; coordinator approval is complete; individual student reviews remain unconfirmed. Owners may implement approved gameplay within their workstreams and coordinate shared contracts.
 
 | Workstream / confirmed owner | Responsibility | Dependencies and handoff |
 |---|---|---|
@@ -139,3 +139,13 @@ Follow these team conventions; current branch-protection enforcement is not clai
 - Keep `.env`, professor source documents without redistribution permission, generated output, and private Mentor material out of Git. Do not use blanket staging commands.
 
 Player foundation [PR #1](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/pull/1) and CI [PR #2](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/pull/2) are already merged. GitHub main was verified at `5a8217ae4200ee5fea4a2e40d8690a58382e728b` during documentation-publication preparation. [CI run 42384063651](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/actions/runs/42384063651) passed on that revision; this is historical hosted evidence, not a new docs-publication run. The new documentation PR must use its own feature branch, exact allowlist and human review; do not reuse the old initial-publication instructions.
+
+## Coordinator gameplay approval — 2026-11-10
+
+IHEB approved the complete [Hollow Parley v1.0 development baseline](gameplay/hollow-parley-rules-v1-proposed.md). Gameplay implementation is no longer blocked by coordinator-level approval. Individual YOUNES/KUMAR/ASAD reviews remain unconfirmed. Historical missing-approval entries above are superseded on this date, not claims of implementation.
+
+Ownership remains IHEB — Player/integration; YOUNES — Collection; KUMAR — Encounter; ASAD — Gateway/Vue. Player-local state/Charter/derived Rank may proceed. Reward settlement requires agreed Encounter result and trusted Collection receipt contracts; onboarding completion requires the Collection starter-grant provider. Track those technical dependencies separately. Numerical rule changes require a documented change proposal.
+
+## Verified Player-local milestone — 2026-11-10
+
+Player now persists Standing initialized to zero, derives Rank at 30/120, and supports authenticated own-state reads and one-time atomic Charter selection. V2 backfills existing profiles; runtime cannot update Standing. Fresh publication verification and exact scope are recorded in [Player milestone evidence](player-service/verification-2026-11-10.md). Trusted reward mutation and Collection-backed onboarding remain NOT IMPLEMENTED. Other service workstreams are untouched.

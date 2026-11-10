@@ -4,10 +4,10 @@ info:
   version: 1.0.0
   description: >-
     Player-Service-only contract for the currently implemented self-profile
-    provisioning endpoint. This endpoint is not exposed through the API Gateway;
+    provisioning, state read and immutable Charter selection endpoints. This endpoint is not exposed through the API Gateway;
     this specification makes no Gateway or HTTPS/TLS claim. JWT issuer and
     audience values are deployment configuration and are intentionally not
-    specified here.
+    specified here. State responses implement only local Charter/Standing/Rank; onboarding and approved cross-service version/status fields remain future integration work.
 paths:
   /api/v1/players/me:
     post:
@@ -35,7 +35,68 @@ paths:
         '401':
           description: >-
             The bearer token is missing, malformed, has the wrong issuer or
-            audience, is expired or not yet valid, or has an invalid signature.
+            audience, is expired or not yet valid, has an invalid signature, or lacks a nonblank subject. Valid opaque subjects are not normalized.
+  /api/v1/players/me/state:
+    get:
+      operationId: readSelfState
+      summary: Read committed Player state without provisioning or granting rewards
+      security:
+        - bearerJwt: []
+      responses:
+        '200':
+          description: Current state; Standing is a canonical decimal string and Rank is derived.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerState'
+        '401':
+          description: Invalid or absent authentication.
+        '404':
+          description: The authenticated profile/state has not been provisioned.
+  /api/v1/players/me/charter:
+    put:
+      operationId: selectSelfCharter
+      summary: Select one Charter once; exact replays preserve the selection
+      security:
+        - bearerJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [charter]
+              properties:
+                charter:
+                  type: string
+                  enum: [DROVER, WAYFINDER, MEDIATOR]
+      responses:
+        '201':
+          description: First selection persisted atomically.
+          headers:
+            Location:
+              schema:
+                type: string
+                const: /api/v1/players/me/charter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerState'
+        '200':
+          description: Exact selection replay; no state change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerState'
+        '400':
+          description: Missing/invalid Charter, malformed body or unknown fields.
+        '401':
+          description: Invalid or absent authentication.
+        '404':
+          description: The authenticated profile has not been provisioned.
+        '409':
+          description: CHARTER_ALREADY_SELECTED; a different immutable selection exists.
 components:
   securitySchemes:
     bearerJwt:
@@ -56,3 +117,21 @@ components:
           type:
             - string
             - 'null'
+    PlayerState:
+      type: object
+      required: [playerId, charter, standing, rank]
+      properties:
+        playerId:
+          type: string
+          format: uuid
+        charter:
+          type: [string, 'null']
+          enum: [DROVER, WAYFINDER, MEDIATOR, null]
+        standing:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+          description: Nondecreasing integer; initialized to zero. No mutation route in this milestone.
+        rank:
+          type: integer
+          enum: [1, 2, 3]
+          description: Rank 1 below 30 Standing, Rank 2 from 30, Rank 3 from 120.

@@ -54,6 +54,15 @@ class PlayerMigrationCommandIntegrationTests {
 				"PLAYER_DB_MIGRATION_PASSWORD", MIGRATION_PASSWORD,
 				"PLAYER_DB_RUNTIME_USER", RUNTIME_USER);
 
+		org.flywaydb.core.Flyway.configure()
+            .dataSource(POSTGRES.getJdbcUrl(), MIGRATION_USER, MIGRATION_PASSWORD)
+            .locations("classpath:db/migration").defaultSchema("player_service").schemas("player_service")
+            .placeholders(Map.of("runtime-role", RUNTIME_USER)).target("1").load().migrate();
+        UUID existingPlayer = UUID.randomUUID();
+        try (Connection connection = runtimeConnection();
+             var insert = connection.prepareStatement("INSERT INTO player_service.players (player_id, oidc_issuer, oidc_subject) VALUES (?, 'https://upgrade.example', 'existing')")) {
+            insert.setObject(1, existingPlayer); insert.executeUpdate();
+        }
 		assertThat(PlayerMigrationCommand.run(migrationEnvironment, System.err)).isZero();
 		assertThat(PlayerMigrationCommand.run(migrationEnvironment, System.err)).isZero();
 
@@ -67,7 +76,9 @@ class PlayerMigrationCommandIntegrationTests {
 				SELECT pg_get_userbyid(relowner)
 				FROM pg_class WHERE relname = 'flyway_schema_history'
 				""")).isEqualTo(MIGRATION_USER);
-		assertThat(queryLong("SELECT count(*) FROM player_service.flyway_schema_history")).isEqualTo(1L);
+		assertThat(queryLong("SELECT count(*) FROM player_service.flyway_schema_history")).isEqualTo(2L);
+        assertThat(queryLong("SELECT count(*) FROM player_service.player_state WHERE player_id = '" + existingPlayer + "' AND standing = 0 AND charter IS NULL")).isEqualTo(1L);
+
 		assertThat(queryLong("SELECT count(*) FROM pg_namespace WHERE nspname = 'unrelated_schema'")).isZero();
 		assertRoleCannotCreateRolesOrDatabases();
 

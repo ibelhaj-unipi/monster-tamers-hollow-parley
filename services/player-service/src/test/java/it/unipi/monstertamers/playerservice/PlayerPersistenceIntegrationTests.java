@@ -40,7 +40,13 @@ class PlayerPersistenceIntegrationTests {
 			.withInitScript("db/init-player-roles.sql");
 
 	@Autowired
+	private it.unipi.monstertamers.playerservice.player.application.PlayerStateService stateService;
+
+	@Autowired
 	private PlayerRepository playerRepository;
+
+	@Autowired
+	private it.unipi.monstertamers.playerservice.player.persistence.PlayerStateRepository states;
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
@@ -154,4 +160,76 @@ class PlayerPersistenceIntegrationTests {
 		assertThat(playerRepository.findByOidcIdentity(player.oidcIssuer(), player.oidcSubject()))
 				.map(Player::displayName).contains("Protected name");
 	}
+    @Test
+    void stateStartsAtZeroCharterIsImmutableAndStandingIsProtected() {
+        Player player = playerRepository.createOrGet("https://state.example", UUID.randomUUID().toString(), null);
+        states.initialize(player.playerId());
+        states.initialize(player.playerId());
+        assertThat(states.find(player.playerId()).orElseThrow().standing()).isEqualTo("0");
+        assertThat(states.find(player.playerId()).orElseThrow().rank()).isEqualTo(1);
+        assertThat(states.selectCharter(player.playerId(), it.unipi.monstertamers.playerservice.player.domain.Charter.DROVER)).isTrue();
+        assertThat(states.selectCharter(player.playerId(), it.unipi.monstertamers.playerservice.player.domain.Charter.MEDIATOR)).isFalse();
+        assertThat(states.find(player.playerId()).orElseThrow().charter()).isEqualTo(it.unipi.monstertamers.playerservice.player.domain.Charter.DROVER);
+        assertThatThrownBy(() -> jdbcTemplate.update("UPDATE player_service.player_state SET standing = 100 WHERE player_id = ?", player.playerId())).isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbcTemplate.update("INSERT INTO player_service.player_state (player_id, standing) VALUES (?,100)", UUID.randomUUID())).isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbcTemplate.update("DELETE FROM player_service.player_state WHERE player_id = ?", player.playerId())).isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
+    void concurrentCharterSelectionsHaveExactlyOneWinner() throws Exception {
+        Player player = playerRepository.createOrGet("https://concurrent-state.example", UUID.randomUUID().toString(), null);
+        states.initialize(player.playerId());
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var start = new java.util.concurrent.CountDownLatch(1);
+            var first = executor.submit(() -> { start.await(); return states.selectCharter(player.playerId(), it.unipi.monstertamers.playerservice.player.domain.Charter.DROVER); });
+            var second = executor.submit(() -> { start.await(); return states.selectCharter(player.playerId(), it.unipi.monstertamers.playerservice.player.domain.Charter.MEDIATOR); });
+            start.countDown();
+            assertThat(java.util.List.of(first.get(), second.get())).containsExactlyInAnyOrder(true, false);
+        }
+    }
+
+    @Test
+    void concurrentProvisioningHasOneStableIdentity() throws Exception {
+        String subject = UUID.randomUUID().toString();
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            var start = new java.util.concurrent.CountDownLatch(1);
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<Player>>();
+            for (int i = 0; i < 8; i++) futures.add(executor.submit(() -> { start.await(); return playerRepository.createOrGet("https://parallel.example", subject, "Original"); }));
+            start.countDown();
+            var ids = new java.util.HashSet<UUID>();
+            for (var future : futures) ids.add(future.get().playerId());
+            assertThat(ids).hasSize(1);
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM player_service.players WHERE oidc_issuer = ? AND oidc_subject = ?", Integer.class, "https://parallel.example", subject)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void selectionReplayConflictAccountIsolationAndInitializationNeverResetProgress() throws Exception {
+        String issuer = "https://state-isolation.example";
+        String subject = UUID.randomUUID().toString();
+        Player player = playerRepository.createOrGet(issuer, subject, null);
+        states.initialize(player.playerId());
+        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), MIGRATION_USER, MIGRATION_PASSWORD);
+             var statement = connection.prepareStatement("UPDATE player_service.player_state SET standing = 120 WHERE player_id = ?")) {
+            statement.setObject(1, player.playerId()); statement.executeUpdate();
+        }
+        states.initialize(player.playerId());
+        assertThat(stateService.read(issuer, subject).standing()).isEqualTo("120");
+        assertThat(stateService.read(issuer, subject).rank()).isEqualTo(3);
+        assertThat(stateService.select(issuer, subject, it.unipi.monstertamers.playerservice.player.domain.Charter.WAYFINDER).created()).isTrue();
+        assertThat(stateService.select(issuer, subject, it.unipi.monstertamers.playerservice.player.domain.Charter.WAYFINDER).created()).isFalse();
+        assertThatThrownBy(() -> stateService.select(issuer, subject, it.unipi.monstertamers.playerservice.player.domain.Charter.MEDIATOR))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .satisfies(error -> assertThat(((org.springframework.web.server.ResponseStatusException) error).getStatusCode().value()).isEqualTo(409));
+        String other = UUID.randomUUID().toString();
+        Player otherPlayer = playerRepository.createOrGet(issuer, other, null);
+        states.initialize(otherPlayer.playerId());
+        assertThat(stateService.read(issuer, other).charter()).isNull();
+        assertThat(stateService.read(issuer, other).standing()).isEqualTo("0");
+        assertThat(stateService.select(issuer, other, it.unipi.monstertamers.playerservice.player.domain.Charter.MEDIATOR).created()).isTrue();
+        assertThat(stateService.read(issuer, subject).charter()).isEqualTo(it.unipi.monstertamers.playerservice.player.domain.Charter.WAYFINDER);
+        assertThatThrownBy(() -> jdbcTemplate.update("UPDATE player_service.player_state SET player_id = ? WHERE player_id = ?", UUID.randomUUID(), player.playerId())).isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbcTemplate.execute("ALTER TABLE player_service.player_state ADD COLUMN unauthorized INTEGER")).isInstanceOf(DataAccessException.class);
+    }
+
 }

@@ -1,8 +1,16 @@
 # Hollow Parley — Gameplay Rules v1.0 Proposal
 
-**OWNER-SELECTED PROPOSAL — AWAITING FOUR-STUDENT APPROVAL**
+**APPROVED BY PROJECT COORDINATOR — v1.0 DEVELOPMENT BASELINE**
 
-Reviewed 2026-11-08. The following is the complete owner-selected gameplay model supplied for review, plus explicitly labelled engineering selections for durable execution. It is not approval by Younes, Kumar or Asad and does not authorize implementation or publication.
+Coordinator approval recorded 2026-11-10.
+
+- **Approver:** IHEB.
+- **Exact approved source revision:** SHA-256 `4d70d8e1170ff9ea387e28a5bbaff52a437f39ff863455e2f641da72f22e6515` (complete rulebook before this approval annotation).
+- **Scope:** All gameplay mechanics, numerical formulas, species statistics, traits, Bonds, Charters, encounters, progression, rewards and core cross-service behavior defined in this revision.
+- **Authority:** Internal development baseline approved by the project coordinator. YOUNES, KUMAR and ASAD individual review status remains unconfirmed.
+- **Change control:** Changes to approved numerical gameplay rules require a documented change proposal. Git publication is separately authorized.
+
+Originally reviewed 2026-11-08. The following is the complete owner-selected gameplay model supplied for review, plus explicitly labelled engineering selections for durable execution. It does not record approval by Younes, Kumar or Asad. Coordinator approval authorizes development; publication remains separately controlled.
 
 ## 1. Authority and preservation
 
@@ -410,7 +418,7 @@ Remaining choices do not change the gameplay above: service JWT audience/scope/d
 - [ ] **Ownership/progression — Iheb/Younes:** approve species unlock, duplicate4→5 versus already5, Rank boundaries and immutable Charter selection.
 - [ ] **Contracts/reward consistency — all four:** review resultSeq ordering, trusted actual Collection receipt, Player atomic base+bonus, pending new gameplay and fault tests.
 - [ ] **Engineering/operations — Iheb/Asad with service owners:** approve auth/TLS, OpenAPI/API tests, component/integration/Locust plans and tested backup/restore repair.
-- [ ] **Four-student signoff — all four:** record exact revision/date; gameplay implementation and protected Git publication remain separate actions.
+- [ ] **Four-student signoff — all four:** record exact revision/date; coordinator-level gameplay approval is complete; engineering dependencies and protected Git publication remain separate actions.
 
 | Student | Review decision | Exact revision / date |
 |---|---|---|
@@ -424,3 +432,9 @@ Remaining choices do not change the gameplay above: service JWT audience/scope/d
 This revision is documentation-only. Executed Python checks parsed all ten catalogue rows from this document and recalculated F01–F04, the supplied Steadfast/Pack/Keystone/Mirror/Sway fixtures, Bond/Lead/Rank arithmetic, exact rarity fractions and the legal progression witness through Standing240. All assertions passed. Source checks matched all twenty mandatory IDs against the actual Project backlog and verified all D01–D36 rows; the original draft SHA remained unchanged. `git diff --check` passed. **Independent QA-Security verdict: PASS for this revision’s document completeness, mathematical reference validation and abstract protocol model only.** QA independently verified the exact ten-species owner table, seventeen-step order, all four outcome/trait fixtures, Bond/Rank boundaries, rarity probabilities and legal progression witnesses (including Standing240 and the unchanged-starter Rank3 path at125). It rechecked the final tier-bound PlayerSnapshot, immutable Result/policy digest scope, decimal-string Standing transport, species-unlock contracts, twenty official story classifications, all thirty-six audit entries, six unchecked approval groups, local links and preserved original SHA.
 
 QA also executed an in-memory protocol model: sequence gaps do not mutate state; missing/forged receipts and unauthorized callers do not apply rewards; receipt replay after simulated acknowledgement loss is stable; changed bindings conflict; zero/no-capture results advance ordering. The Bond4/two-Tier1-Accord case advances Bond4→5→5 and Standing30→55 exactly once, including the single +5 entitlement. These are model checks, **not** tests of implemented SQL transactions, HTTP endpoints or actual process crashes. An earlier document PASS was not substituted for this review. Runtime/service/component/load execution is NOT TESTED; no gameplay code, migration, commit, push or publication is performed. No four-student approval or final professor compliance is claimed.
+
+## 14. Coordinator approval and implementation dependencies
+
+IHEB approved this complete v1.0 baseline on 2026-11-10. Historical proposal/QA wording above records the review process and is not an outstanding coordinator-approval gate. The unchecked team checklist remains a review checklist, not evidence of individual approval. Gameplay implementation is no longer blocked by coordinator-level approval.
+
+Player may implement local Charter persistence, Standing storage and derived Rank independently. Trusted reward mutation still depends on authenticated Collection receipts, immutable Encounter results, shared policy digests and sequence-order contracts; onboarding completion depends on a real Collection starter receipt. These are engineering integration dependencies, not missing gameplay decisions. No teammate implementation is assumed.

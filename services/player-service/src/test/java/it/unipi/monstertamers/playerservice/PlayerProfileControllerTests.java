@@ -47,7 +47,7 @@ import it.unipi.monstertamers.playerservice.player.domain.Player;
 import it.unipi.monstertamers.playerservice.player.persistence.PlayerRepository;
 import it.unipi.monstertamers.playerservice.security.SecurityConfiguration;
 
-@WebMvcTest(PlayerProfileController.class)
+@WebMvcTest({PlayerProfileController.class, it.unipi.monstertamers.playerservice.player.api.PlayerStateController.class})
 @ImportAutoConfiguration(ServletWebSecurityAutoConfiguration.class)
 @Import({PlayerProfileService.class, SecurityConfiguration.class})
 class PlayerProfileControllerTests {
@@ -62,6 +62,12 @@ class PlayerProfileControllerTests {
 
 	@Autowired
 	private MockMvc mockMvc;
+
+	@MockitoBean
+	private it.unipi.monstertamers.playerservice.player.persistence.PlayerStateRepository states;
+
+	@MockitoBean
+	private it.unipi.monstertamers.playerservice.player.application.PlayerStateService stateService;
 
 	@MockitoBean
 	private PlayerRepository playerRepository;
@@ -164,6 +170,49 @@ class PlayerProfileControllerTests {
 					.header("Authorization", bearerToken(ISSUER, AUDIENCE, UNTRUSTED_KEY)))
 				.andExpect(status().isUnauthorized());
 	}
+
+    @Test
+    void validatesCharterShapeAndNeverAcceptsClientStanding() throws Exception {
+        String token = bearerToken(ISSUER, AUDIENCE, TRUSTED_KEY);
+        for (String body : java.util.List.of("{}", "{\"charter\":null}", "{\"charter\":12}", "{\"charter\":\"OTHER\"}", "{\"charter\":\"DROVER\",\"standing\":100}")) {
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/players/me/charter")
+                .header("Authorization", token).contentType("application/json").content(body)).andExpect(status().isBadRequest());
+        }
+        org.mockito.Mockito.verifyNoInteractions(stateService);
+    }
+
+    @Test
+    void readsAndSelectsOnlyValidatedIdentityState() throws Exception {
+        var state = new it.unipi.monstertamers.playerservice.player.api.PlayerStateResponse(PLAYER_ID,
+            it.unipi.monstertamers.playerservice.player.domain.Charter.DROVER, "0", 1);
+        when(stateService.read(ISSUER, SUBJECT)).thenReturn(state);
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/players/me/state")
+            .header("Authorization", bearerToken(ISSUER, AUDIENCE, TRUSTED_KEY)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.standing").value("0")).andExpect(jsonPath("$.rank").value(1));
+        when(stateService.select(ISSUER, SUBJECT, it.unipi.monstertamers.playerservice.player.domain.Charter.DROVER))
+            .thenReturn(new it.unipi.monstertamers.playerservice.player.application.PlayerStateService.Selection(true, state))
+            .thenReturn(new it.unipi.monstertamers.playerservice.player.application.PlayerStateService.Selection(false, state));
+        for (int expected : new int[]{201, 200}) {
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/players/me/charter")
+                .header("Authorization", bearerToken(ISSUER, AUDIENCE, TRUSTED_KEY)).contentType("application/json").content("{\"charter\":\"DROVER\"}"))
+                .andExpect(status().is(expected));
+        }
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/players/me/state")).andExpect(status().isUnauthorized());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/players/me/charter").contentType("application/json").content("{\"charter\":\"DROVER\"}")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rejectsMissingAndBlankSubjectsBeforePersistence() throws Exception {
+        for (String subject : new String[]{null, "", " ", "\t\n"}) {
+            var now = Instant.now();
+            var claims = new JWTClaimsSet.Builder().issuer(ISSUER).subject(subject).audience(AUDIENCE)
+                .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(300))).build();
+            var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("test-key").build(), claims);
+            token.sign(new RSASSASigner((RSAPrivateKey) TRUSTED_KEY.getPrivate()));
+            mockMvc.perform(post("/api/v1/players/me").header("Authorization", "Bearer " + token.serialize())).andExpect(status().isUnauthorized());
+        }
+        org.mockito.Mockito.verifyNoInteractions(playerRepository, states, stateService);
+    }
 
 	private static String startJwkServer() {
 		if (jwkServer == null) {

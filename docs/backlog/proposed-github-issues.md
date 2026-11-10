@@ -7,7 +7,7 @@
 - Story statements and RED/YELLOW classification are official. `TR-01`–`TR-22` refer to the project's traceability identifiers, not professor-issued IDs.
 - Proposed priorities, sizes, acceptance checks, file paths, and dependencies are planning recommendations, not official professor criteria.
 - The Project backlog contains story statements but no acceptance-criteria or dependency links. Every dependency below is therefore **inferred**, unless marked none identified. Confirm against the Project backlog and get team approval before creating issues.
-- The complete [owner-selected v1.0 rulebook](../gameplay/hollow-parley-rules-v1-proposed.md) has mathematical/document QA and remains **OWNER-SELECTED PROPOSAL — AWAITING FOUR-STUDENT APPROVAL**. Its original [36-decision draft](../gameplay/hollow-parley-specification-draft.md) is an unchanged audit archive, not the current rule proposal. No numerical gameplay source is missing; four-student approval still blocks gameplay implementation. The professor report template remains unavailable.
+- The complete [owner-selected v1.0 rulebook](../gameplay/hollow-parley-rules-v1-proposed.md) has mathematical/document QA and remains **APPROVED BY PROJECT COORDINATOR — v1.0 DEVELOPMENT BASELINE**. Its original [36-decision draft](../gameplay/hollow-parley-specification-draft.md) is an unchanged audit archive, not the current rule proposal. No numerical gameplay source is missing; coordinator IHEB approved gameplay implementation on 2026-11-10; individual student reviews remain unconfirmed. The professor report template remains unavailable.
 - “RED” and “YELLOW” are official release classifications; P0–P3 and S/M/L below are proposed project labels.
 - Each issue is intended as a focused PR. Use one owning workstream; do not make concurrent edits to shared Compose/workflow files without coordination.
 - Every acceptance test below is **proposed** unless it restates a high-level official story verbatim. It does not invent species, team limits, encounter math, capture rules, rewards, or progression rules.
@@ -30,11 +30,11 @@ These are status records, not new issue drafts:
 
 #### DRAFT-01 — Complete authoritative RED/YELLOW acceptance backlog
 - **Status / evidence:** REVIEW — Source coverage and draft recovery have scoped document QA; team approval of proposed criteria/dependencies remains pending.
-- **Description:** Check every mandatory story against the workbook's Project backlog sheet; record observable acceptance criteria and dependencies by story ID. Mark proposed team criteria and inferred dependencies explicitly. Obtain four-student approval of the complete owner-selected v1.0 rules and request the missing professor report template. Keep the Realistic backlog non-authoritative.
+- **Description:** Check every mandatory story against the workbook's Project backlog sheet; record observable acceptance criteria and dependencies by story ID. Mark proposed team criteria and inferred dependencies explicitly. Record coordinator approval of the complete v1.0 baseline and collect the remaining individual reviews and request the missing professor report template. Keep the Realistic backlog non-authoritative.
 - **Requirement/story IDs:** TR-20; all RED US-01, US-02, US-03, US-06, US-09–US-12, US-14–US-20, US-23, US-24, US-28; YELLOW US-05, US-25.
 - **Confirmed workstream owner / proposed task coordination:** Workstream A — IHEB (Player/integration owner, requirements-coordination role).
-- **Dependencies:** None identified for source review. Detailed gameplay implementation depends on recorded four-student rule approval, not recovery of missing numerical content (inferred blocker).
-- **Proposed acceptance criteria:** Every RED/YELLOW story has a source-checked statement, observable criteria, dependency IDs or explicit “none confirmed,” and status. Owner-selected rules and inferred dependencies are labelled proposed until team approval; the missing report template remains BLOCKED. Evidence cites the Project backlog, never the Realistic backlog.
+- **Dependencies:** None identified for source review. Detailed gameplay implementation depends on recorded coordinator approval (complete 2026-11-10) and separately agreed engineering contracts, not recovery of missing numerical content (inferred blocker).
+- **Proposed acceptance criteria:** Every RED/YELLOW story has a source-checked statement, observable criteria, dependency IDs or explicit “none confirmed,” and status. Coordinator-approved rules are labelled as the development baseline; inferred dependencies and student acceptance criteria remain proposed until reviewed; the missing report template remains BLOCKED. Evidence cites the Project backlog, never the Realistic backlog.
 - **Expected components/files:** `docs/backlog/` issue/backlog records; `docs/requirements-traceability.md` and `docs/team-review.md` (team review records).
 - **Automated verification:** Script or review check that all 20 mandatory IDs occur once in the story matrix and link to criteria/status; QA cross-check against the Project backlog sheet.
 - **Priority / size:** P0 / M.
@@ -45,7 +45,7 @@ These are status records, not new issue drafts:
 - **Description:** Define versioned contracts, identity fields, error conventions, inter-service call direction, and database ownership within the already approved Player, Collection, Encounter, and Gateway boundaries.
 - **Requirement/story IDs:** TR-02, TR-07, TR-10, TR-11; relevant stories across services.
 - **Confirmed workstream owner / proposed task coordination:** Workstream A — IHEB (integration coordination), with Workstreams B/C/D reviewing owned APIs and Gateway composition.
-- **Dependencies:** DRAFT-01 for source/criteria review and the owner-selected v1.0 contracts; formal team approval precedes gameplay implementation (all inferred). Contract design is not dependent on completed service implementations.
+- **Dependencies:** DRAFT-01 for source/criteria review and the owner-selected v1.0 contracts; coordinator gameplay approval is complete; provider/consumer contract review precedes integration (all inferred). Contract design is not dependent on completed service implementations.
 - **Proposed acceptance criteria:** Player, Collection, Encounter, and Gateway retain the approved boundaries and have one of the four owner roles; no service reads another service's tables; frontend calls only the Gateway; consumer/provider dependencies are documented; unresolved rule fields are marked proposed. This issue does not authorize changing service boundaries.
 - **Expected components/files:** `docs/architecture/`; `docs/api/*.openapi.yaml`.
 - **Automated verification:** OpenAPI validation; contract-diff check in CI; architecture/API review checklist.
@@ -91,8 +91,8 @@ These are status records, not new issue drafts:
 - **Definition of done:** Approved registration-to-profile boundary is implemented and positive, negative, retry, and persistence tests pass.
 
 #### DRAFT-06 — Persist and resume player progress
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
-- **Description:** Persist Player-owned one-time Charter, Standing and derived Rank under the owner-selected v1.0 model after team approval; implement the trusted Collection-receipt-based Standing settlement boundary.
+- **Status / evidence:** IN PROGRESS — Local Standing storage, derived Rank and immutable Charter selection passed scoped Player QA; see [2026-11-10 evidence](../player-service/verification-2026-11-10.md). Trusted receipt-based reward settlement and Collection-backed onboarding remain NOT IMPLEMENTED; engineering provider contracts are pending.
+- **Description:** Persist Player-owned one-time Charter, Standing and derived Rank under the owner-selected v1.0 model under coordinator approval dated 2026-11-10; implement the trusted Collection-receipt-based Standing settlement boundary.
 - **Requirement/story IDs:** RED US-03; owner-selected GREEN US-08; TR-02, TR-09, TR-11, TR-16.
 - **Confirmed workstream owner / proposed task coordination:** Workstream A — IHEB (Player Service owner).
 - **Dependencies:** DRAFT-01 rule approval, DRAFT-02 agreed StandingCommand/CollectionReceipt contract and DRAFT-05 authenticated identity (inferred). The shared receipt contract can be agreed before DRAFT-12 implementation; do not create a mutual implementation prerequisite.
@@ -117,7 +117,7 @@ These are status records, not new issue drafts:
 ### Workstream: Collection Service
 
 #### DRAFT-08 — Implement monster catalogue browsing
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Build Collection-owned catalogue query and filtering for the official browse story.
 - **Requirement/story IDs:** RED US-10; TR-02, TR-07, TR-09.
 - **Confirmed workstream owner / proposed task coordination:** Workstream B — YOUNES (Collection Service owner).
@@ -129,23 +129,23 @@ These are status records, not new issue drafts:
 - **Definition of done:** Catalogue API, owned persistence/read model, contract, and positive/negative tests pass.
 
 #### DRAFT-09 — Implement monster details and media references
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Return approved monster characteristics and image/media reference through the Collection API.
 - **Requirement/story IDs:** RED US-11; TR-02, TR-07, TR-09, TR-16.
 - **Confirmed workstream owner / proposed task coordination:** Workstream B — YOUNES (Collection Service owner).
 - **Dependencies:** DRAFT-08; approved characteristics/media source (inferred).
-- **Proposed acceptance criteria:** Every available species has a distinct original image and at least two characteristics that influence encounters (official PDF §4). Use the complete owner-selected v1.0 values after team approval; original image assets remain an implementation deliverable. Unknown IDs and malformed content are rejected.
+- **Proposed acceptance criteria:** Every available species has a distinct original image and at least two characteristics that influence encounters (official PDF §4). Use the complete owner-selected v1.0 values under coordinator approval dated 2026-11-10; original image assets remain an implementation deliverable. Unknown IDs and malformed content are rejected.
 - **Expected components/files:** Collection catalogue model/API, media metadata, OpenAPI and tests.
 - **Automated verification:** Contract and response assertions; invalid-ID and malformed-content tests.
 - **Priority / size:** P1 / S.
 - **Definition of done:** Data source and fields are approved, API contract matches implementation, and positive/negative tests pass.
 
 #### DRAFT-10 — Grant the approved initial monster set
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Grant fixed Mossgrum, Quillwick and Glimmoth starters at Bond 1 once per player after team rule approval.
 - **Requirement/story IDs:** RED US-06; TR-02, TR-09, TR-11, TR-16.
 - **Confirmed workstream owner / proposed task coordination:** Workstream B — YOUNES (Collection Service owner).
-- **Dependencies:** DRAFT-01 four-student rule approval, DRAFT-02 onboarding contract and DRAFT-05 canonical identity (inferred). Starter content is supplied in v1.0; it is not a missing-source blocker.
+- **Dependencies:** DRAFT-01 coordinator rule approval (recorded 2026-11-10), DRAFT-02 onboarding contract and DRAFT-05 canonical identity (inferred). Starter content is supplied in v1.0; it is not a missing-source blocker.
 - **Proposed acceptance criteria:** Exactly one entry per player/species; the three fixed starters can form a valid first team. Repeated onboarding, new transport keys or policy redeployment never duplicate entries or increase Bonds. An ordinary client cannot grant arbitrary contents; a trusted starter receipt establishes readiness.
 - **Expected components/files:** Collection onboarding endpoint/service, owned DB migration, Player identity contract, component tests.
 - **Automated verification:** Test new account, retry, unauthenticated request, forged content, and persistence after restart.
@@ -165,11 +165,11 @@ These are status records, not new issue drafts:
 - **Definition of done:** Owner-scoped endpoint and valid/invalid tests pass; no cross-service DB access exists.
 
 #### DRAFT-12 — Apply an encounter-earned collection change
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Apply the trusted Encounter capture decision to Collection-owned species/Bonds and persist the actual CollectionReceipt and bonus entitlement. Player alone applies Standing through the shared settlement protocol.
 - **Requirement/story IDs:** RED US-12; owner-selected GREEN US-13; TR-02, TR-07, TR-09, TR-11, TR-16.
 - **Confirmed workstream owner / proposed task coordination:** Workstream B — YOUNES (Collection Service owner); Workstream C — KUMAR (Encounter owner) reviews the result contract.
-- **Dependencies:** DRAFT-01 four-student approval and DRAFT-02/DRAFT-49/DRAFT-50 shared capture/result/receipt contract design (inferred). Contract agreement precedes implementation and runtime parity; no completed provider workflow is required for isolated consumer tests.
+- **Dependencies:** DRAFT-01 coordinator approval (complete) and DRAFT-02/DRAFT-49/DRAFT-50 shared capture/result/receipt contract design (inferred). Contract agreement precedes implementation and runtime parity; no completed provider workflow is required for isolated consumer tests.
 - **Proposed acceptance criteria:** Collection applies each contiguous per-player resultSeq once, including no-capture results. A new captured species starts at Bond1; a duplicate grows by1 up to5; already-at-Bond5 captures create exactly one +5 Standing entitlement. Commit ownership/Bond state, sequence, actual immutable receipt and zero-or-five entitlement/outbox atomically. A 4→5 capture gives no bonus; client-authored amounts, changed bindings and sequence gaps cannot mutate state. Player verifies the receipt and settles base plus bonus once; no cross-database transaction.
 - **Expected components/files:** Collection award API/event handler, Encounter result contract, persistence migrations and tests.
 - **Automated verification:** Exact capture/Bond boundary and actor tests; same semantic encounter with new transport IDs; crash/ACK-loss around local commit; ordered Bond4→5→5 captures produce bonuses0/5 and total Standing delta25 for two Tier1 Accords; zero receipts advance ordering.
@@ -177,8 +177,8 @@ These are status records, not new issue drafts:
 - **Definition of done:** Collection, Encounter and Player owners review the contract; independent QA verifies local transaction/receipt tests and scoped integration evidence. Abstract protocol QA in the rulebook is not runtime verification.
 
 #### DRAFT-13 — Create and edit collection teams
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
-- **Description:** Persist one saved ordered team of owned species; support replacement, removal and reordering after team approval.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
+- **Description:** Persist one saved ordered team of owned species; support replacement, removal and reordering under coordinator approval dated 2026-11-10.
 - **Requirement/story IDs:** RED US-14, US-15; TR-02, TR-07, TR-09, TR-11.
 - **Confirmed workstream owner / proposed task coordination:** Workstream B — YOUNES (Collection Service owner).
 - **Dependencies:** DRAFT-05, DRAFT-11 and DRAFT-02; recorded team approval of the v1.0 one-team/species rules (inferred).
@@ -189,7 +189,7 @@ These are status records, not new issue drafts:
 - **Definition of done:** Team persistence and ownership checks pass; all rule-dependent validations cite approved rules.
 
 #### DRAFT-14 — Validate teams against approved game rules
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Implement server-side team validation used before encounter start.
 - **Requirement/story IDs:** RED US-16; TR-02, TR-07, TR-09, TR-11.
 - **Confirmed workstream owner / proposed task coordination:** Workstream B — YOUNES (Collection Service owner).
@@ -203,11 +203,11 @@ These are status records, not new issue drafts:
 ### Workstream: Encounter Service And History
 
 #### DRAFT-15 — Browse available encounters
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Implement encounter discovery and characteristics from approved encounter/sighting data.
 - **Requirement/story IDs:** RED US-17; TR-02, TR-07, TR-09, TR-11.
 - **Confirmed workstream owner / proposed task coordination:** Workstream C — KUMAR (Encounter Service owner).
-- **Dependencies:** DRAFT-01 four-student approval, DRAFT-02 and DRAFT-41 availability/lifecycle contract (inferred). Exact tier/rarity/jitter content is already supplied in v1.0.
+- **Dependencies:** DRAFT-01 coordinator approval (complete), DRAFT-02 and DRAFT-41 availability/lifecycle contract (inferred). Exact tier/rarity/jitter content is already supplied in v1.0.
 - **Proposed acceptance criteria:** After approval, one OPEN sighting per player uses an unlocked tier, exact rarity weights, uniform within-rarity species choice and persisted independent jitter. Existing OPEN sighting requests do not reroll it. All lower tiers remain available after rank promotion; invalid queries or unauthorized sightings fail safely.
 - **Expected components/files:** `services/encounter-service/**`, encounter migrations, OpenAPI, component tests.
 - **Automated verification:** Valid browse, invalid query, unavailable/unknown encounter tests.
@@ -215,11 +215,11 @@ These are status records, not new issue drafts:
 - **Definition of done:** Approved data/fields are persisted by Encounter Service and API tests pass.
 
 #### DRAFT-16 — Start an encounter with a selected team
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Start an encounter from the authenticated player’s valid selected team, coordinating with Collection over its API.
 - **Requirement/story IDs:** RED US-18; TR-02, TR-07, TR-09, TR-11, TR-15.
 - **Confirmed workstream owner / proposed task coordination:** Workstream C — KUMAR (Encounter Service owner).
-- **Dependencies:** DRAFT-02/DRAFT-41 lifecycle and snapshot contract design plus DRAFT-13, DRAFT-14 and DRAFT-15 (inferred); four-student rule approval precedes implementation. Gateway deployment is not a local endpoint prerequisite.
+- **Dependencies:** DRAFT-02/DRAFT-41 lifecycle and snapshot contract design plus DRAFT-13, DRAFT-14 and DRAFT-15 (inferred); coordinator rule approval (recorded 2026-11-10) precedes implementation. Gateway deployment is not a local endpoint prerequisite.
 - **Proposed acceptance criteria:** Admit only the player's valid ordered team and an available sighting, consume it once and enforce one admitted encounter awaiting a durable gameplay result. Snapshot actual committed Collection/Player state. Replay precedes mutable validation; rejection/timeouts cannot invent a result, consume a second sighting or create resultSeq gaps.
 - **Expected components/files:** Encounter API/domain/repository, Collection client contract, migrations and tests.
 - **Automated verification:** Valid start; unauthorized team; invalid team; unknown encounter; duplicate/illegal transition; downstream timeout/failure handling.
@@ -227,8 +227,8 @@ These are status records, not new issue drafts:
 - **Definition of done:** Authenticated start operation is contract-tested and all failure paths leave consistent state.
 
 #### DRAFT-17 — Implement one approved encounter-resolution slice
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
-- **Description:** Implement a reviewable slice of the owner-selected seventeen-step backend calculation after team approval; carry the exact complete rulebook and golden fixtures into subsequent slices rather than inventing formulas.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
+- **Description:** Implement a reviewable slice of the owner-selected seventeen-step backend calculation under coordinator approval dated 2026-11-10; carry the exact complete rulebook and golden fixtures into subsequent slices rather than inventing formulas.
 - **Requirement/story IDs:** RED US-19; TR-02, TR-07, TR-09, TR-11, TR-16.
 - **Confirmed workstream owner / proposed task coordination:** Workstream C — KUMAR (Encounter Service owner).
 - **Dependencies:** DRAFT-01 approval, DRAFT-02/DRAFT-41 lifecycle/contract agreement and DRAFT-16 admitted snapshots (inferred).
@@ -239,7 +239,7 @@ These are status records, not new issue drafts:
 - **Definition of done:** This single rule slice has an approved source, is server-authoritative, and its positive, negative, idempotency, and persistence tests pass. Remaining rule families are separate issues.
 
 #### DRAFT-18 — Return encounter result details
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Expose the result and participating team for an authorized encounter owner.
 - **Requirement/story IDs:** RED US-20; TR-02, TR-07, TR-09, TR-11.
 - **Confirmed workstream owner / proposed task coordination:** Workstream C — KUMAR (Encounter Service owner).
@@ -251,7 +251,7 @@ These are status records, not new issue drafts:
 - **Definition of done:** Read API is owner-scoped and contract/negative tests pass.
 
 #### DRAFT-19 — List prior encounters
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Implement owner-scoped encounter history backed by Encounter Service persistence.
 - **Requirement/story IDs:** RED US-23; TR-02, TR-07, TR-09, TR-11, TR-16.
 - **Confirmed workstream owner / proposed task coordination:** Workstream C — KUMAR (Encounter Service owner).
@@ -263,7 +263,7 @@ These are status records, not new issue drafts:
 - **Definition of done:** Owner isolation and query behavior are documented and positive/negative tests pass.
 
 #### DRAFT-20 — Read prior encounter details
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Return details for a selected historical encounter without permitting cross-player access.
 - **Requirement/story IDs:** RED US-24; TR-02, TR-07, TR-09, TR-11, TR-16.
 - **Confirmed workstream owner / proposed task coordination:** Workstream C — KUMAR (Encounter Service owner).
@@ -325,7 +325,7 @@ These are status records, not new issue drafts:
 - **Definition of done:** Accessible core shell runs independently and network tests show Gateway-only backend calls.
 
 #### DRAFT-25 — Build collection and team interface
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Add catalogue, owned collection, and approved team workflows to the frontend.
 - **Requirement/story IDs:** RED US-06, US-09, US-10, US-11, US-14, US-15, US-16, US-28.
 - **Confirmed workstream owner / proposed task coordination:** Workstream D — ASAD (Gateway/frontend; human workstream owners confirmed; task coordination proposed).
@@ -337,7 +337,7 @@ These are status records, not new issue drafts:
 - **Definition of done:** Each exposed flow maps to a documented API; no client-only gameplay validation is treated as authoritative.
 
 #### DRAFT-26 — Build encounter and history interface
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Add encounter browse/start/results/history workflows through the Gateway.
 - **Requirement/story IDs:** RED US-17, US-18, US-19, US-20, US-23, US-24, US-28.
 - **Confirmed workstream owner / proposed task coordination:** Workstream D — ASAD (Gateway/frontend; human workstream owners confirmed; task coordination proposed).
@@ -527,11 +527,11 @@ These are status records, not new issue drafts:
 These split previously broad work into one-owner PRs. Dependencies remain inferred unless verified against the Project backlog and approved specifications.
 
 #### DRAFT-41 — Define encounter lifecycle, termination, and contingencies
-- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; four-student approval and required implementation/runtime evidence are pending.
+- **Status / evidence:** BLOCKED — Complete owner-selected v1.0 rules are available; coordinator approval is complete; required implementation/runtime evidence and engineering dependencies remain pending.
 - **Description:** Define and implement the approved encounter lifecycle, termination conditions, and contingency handling as a separate backend increment.
 - **Requirement/story IDs:** RED US-18, US-19; TR-11.
 - **Confirmed workstream owner / proposed task coordination:** Workstream C — KUMAR (Encounter Service owner).
-- **Dependencies:** DRAFT-01 four-student v1.0 approval and DRAFT-02 lifecycle/contract design (inferred). Agree the lifecycle before admission implementation.
+- **Dependencies:** DRAFT-01 coordinator v1.0 approval (complete 2026-11-10) and DRAFT-02 lifecycle/contract design (inferred). Agree the lifecycle before admission implementation.
 - **Proposed acceptance criteria:** Enforce one OPEN sighting and one admitted encounter awaiting result. Reject invalid transitions; infrastructure failure is not Rebuff. Result+intent commit assigns the next contiguous player resultSeq and releases the gameplay gate; pending reward delivery must not block new gameplay. Every result including zero/no-capture enters ordered Collection/Player settlement. Separate gameplay completion from receipt reconciliation and retain repair state.
 - **Expected components/files:** Encounter lifecycle/domain service, migration if required, OpenAPI and Encounter tests.
 - **Automated verification:** Positive transition path; each prohibited transition; termination cases; contingency/failure path; consistency after retry.
@@ -627,7 +627,7 @@ These split previously broad work into one-owner PRs. Dependencies remain inferr
 - **Description:** Prepare versioned Collection OpenAPI contracts for the proposed species-unlock, single-team, starter/snapshot and actual capture-receipt semantics; verify against implementation when delivered.
 - **Requirement/story IDs:** TR-02, TR-07, TR-09.
 - **Confirmed workstream owner / proposed task coordination:** Workstream B — YOUNES (Collection Service owner).
-- **Dependencies:** DRAFT-02 and the complete owner-selected v1.0 contract proposal (inferred); four-student approval before gameplay implementation, provider runtime parity before task completion.
+- **Dependencies:** DRAFT-02 and the complete owner-selected v1.0 contract proposal (inferred); coordinator approval complete; scoped gameplay implementation permitted, provider runtime parity before task completion.
 - **Proposed acceptance criteria:** Species IDs, one entry per player/species, one ordered team, exact starter grant, CaptureCommand/CollectionReceipt/entitlement and replay/errors are explicit. Do not publish instance-based ownership or infer max-Bond bonus from an old snapshot. Runtime parity remains separately verified.
 - **Expected components/files:** `docs/api/collection-service.openapi.yaml`.
 - **Automated verification:** OpenAPI parser/linter and contract tests against valid/invalid endpoints.
@@ -713,7 +713,7 @@ Every official RED/YELLOW story maps to at least one draft issue:
 | YELLOW US-05 | DRAFT-07, DRAFT-22, DRAFT-23 |
 | YELLOW US-25 | DRAFT-07, DRAFT-12, DRAFT-27, DRAFT-32, DRAFT-54 |
 
-GREEN stories are not professor-mandatory. Owner-selected US-08 (one-time Charter) and US-13 (duplicate-driven Bond progression) are proposed v1.0 scope pending four-student approval, mapped to existing DRAFT-06 and DRAFT-12. US-04, US-07, US-21, US-22, US-26 and US-27 remain outside v1.0. Their optional status never changes the twenty mandatory RED/YELLOW stories.
+GREEN stories are not professor-mandatory. Owner-selected US-08 (one-time Charter) and US-13 (duplicate-driven Bond progression) are coordinator-approved v1.0 scope, mapped to existing DRAFT-06 and DRAFT-12. US-04, US-07, US-21, US-22, US-26 and US-27 remain outside v1.0. Their optional status never changes the twenty mandatory RED/YELLOW stories.
 
 ## Technical Requirement Coverage
 
@@ -746,7 +746,7 @@ This is a planning crosswalk, not implementation verification. The owner-selecte
 
 ## Inferred Critical Path
 
-Source/rule clarification (01) and contracts (02) → service slices (05–20,41) → Compose registration and TLS/authentication (22,23,27–30,42–48) → component/integration collections (34,35,52,53) → Gateway user journeys and Locust (24–26,36) → complete security/recovery evidence (37,38,54) → clean-checkout verification and final template report (39,40). Independent contract, trust, Player collection and image-scan preparation may proceed while four-student gameplay approval is pending. This sequencing is inferred, not a professor-issued dependency graph.
+Source/rule clarification (01) and contracts (02) → service slices (05–20,41) → Compose registration and TLS/authentication (22,23,27–30,42–48) → component/integration collections (34,35,52,53) → Gateway user journeys and Locust (24–26,36) → complete security/recovery evidence (37,38,54) → clean-checkout verification and final template report (39,40). Independent contract, trust, Player collection and image-scan preparation may proceed now that coordinator gameplay approval is recorded. This sequencing is inferred, not a professor-issued dependency graph.
 
 ## Proposed Labels
 
@@ -775,16 +775,16 @@ Create a GitHub Project board with **Backlog → Ready → In Progress → Revie
 
 ## First Independently Actionable Work
 
-- **Workstream A — IHEB — Player/integration:** DRAFT-34 can prepare the Player Postman artifact against the existing self-profile contract; execute it only against a disposable authenticated deployment. DRAFT-33 checks contract parity; DRAFT-02 integration-contract coordination and DRAFT-37/38 CI preparation belong to IHEB. DRAFT-06 gameplay implementation remains blocked on four-student approval, not missing progression values.
-- **Workstream B — YOUNES — Collection:** DRAFT-49 can draft species-unlock/snapshot/capture-receipt contracts from the complete owner-selected rulebook. DRAFT-08 implementation remains blocked on four-student approval; catalogue statistics and fixed starters are supplied, not missing.
-- **Workstream C — KUMAR — Encounter:** DRAFT-50 and DRAFT-41 contract review can prepare the exact lifecycle, outcome and settlement semantics. DRAFT-15–20 implementation remains blocked on four-student approval and agreed provider contracts; formulas and rewards are already owner-selected.
+- **Workstream A — IHEB — Player/integration:** DRAFT-34 can prepare the Player Postman artifact against the existing self-profile contract; execute it only against a disposable authenticated deployment. DRAFT-33 checks contract parity; DRAFT-02 integration-contract coordination and DRAFT-37/38 CI preparation belong to IHEB. DRAFT-06 local gameplay implementation is authorized; trusted reward settlement remains dependent on provider contracts.
+- **Workstream B — YOUNES — Collection:** DRAFT-49 can draft species-unlock/snapshot/capture-receipt contracts from the complete owner-selected rulebook. DRAFT-08 implementation is coordinator-authorized; catalogue statistics and fixed starters are supplied, not missing.
+- **Workstream C — KUMAR — Encounter:** DRAFT-50 and DRAFT-41 contract review can prepare the exact lifecycle, outcome and settlement semantics. DRAFT-15–20 implementation is coordinator-authorized; integration requires agreed provider contracts; formulas and rewards are already owner-selected.
 - **Workstream D — ASAD — Gateway/frontend (shared-platform coordination proposed):** Review DRAFT-02 Gateway composition with IHEB; DRAFT-22 identity-policy review and DRAFT-29 trust design can proceed. Coordinate Gateway-image checks with IHEB's DRAFT-38 CI work. DRAFT-04 needs actual successful disposable networking/deployment evidence. Frontend belongs to this proposed workstream; human workstream ownership is confirmed.
 
 Preparation does not make dependent implementation tasks READY or DONE. These activities are limited to known facts and explicit unresolved decisions.
 
 ## Critical Blockers And Decisions
 
-1. Four-student gameplay approval: the complete v1.0 rulebook is OWNER-SELECTED PROPOSAL — AWAITING FOUR-STUDENT APPROVAL; no numerical source is missing, but formal review still blocks starter set (US-06), team limits/validity (US-14–US-16), encounter content/lifecycle/resolution (US-17–US-20), collection awards/rewards (US-12), history outcomes (US-23/24), and UI flows that depend on those rules (US-28).
+1. Coordinator gameplay approval: COMPLETE on 2026-11-10. The complete v1.0 baseline authorizes scoped implementation; individual student review status remains unconfirmed. Provider contracts, service implementations and runtime verification remain separate engineering dependencies.
 2. Professor final-report template: blocks TR-06 and final TR-12 report formatting.
 3. Access Security/Security Analysis lab details and approved identity-provider decision: needed to settle OAuth2/JWT and security acceptance without assuming Keycloak is mandated.
 4. Independent working Docker environment: required to verify Player migrator/App startup and then full Compose startup; the current Codespace bridge failure is not proof of repository defect.
@@ -794,3 +794,9 @@ Preparation does not make dependent implementation tasks READY or DONE. These ac
 ## GitHub Issue Draft Policy
 
 See [team review](../team-review.md) for the documentation publication scope and current review instructions. This file contains proposed issue bodies only. Do not create live issues, assign individuals, create labels/milestones/projects, or change repository settings until the team has reviewed task boundaries, owner roles, official story wording, inferred dependencies, and blocked decisions. After review, create issues in small batches, link only verified dependency relations, and keep acceptance criteria tagged as proposed until approved.
+
+## Coordinator gameplay approval — 2026-11-10
+
+IHEB approved the complete [Hollow Parley v1.0 development baseline](../gameplay/hollow-parley-rules-v1-proposed.md). Gameplay implementation is no longer blocked by coordinator-level approval. Individual YOUNES/KUMAR/ASAD reviews remain unconfirmed. Historical missing-approval entries above are superseded on this date, not claims of implementation.
+
+Ownership remains IHEB — Player/integration; YOUNES — Collection; KUMAR — Encounter; ASAD — Gateway/Vue. Player-local state/Charter/derived Rank may proceed. Reward settlement requires agreed Encounter result and trusted Collection receipt contracts; onboarding completion requires the Collection starter-grant provider. Track those technical dependencies separately. Numerical rule changes require a documented change proposal.
