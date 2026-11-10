@@ -2,8 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | PROPOSED, revision 2 — awaiting team approval (DRAFT-22) |
+| **Status** | PROPOSED, revision 3 — awaiting team approval (DRAFT-22) |
 | **Revision 2 (2026-11-10)** | After IHEB's review on PR #5: added actor/result binding for internal operations (§5.1), separated today's Player validation from this policy (§4, §6.1), and specified trusted proxy-header handling (§4.1) |
+| **Revision 3 (2026-11-10)** | After IHEB's re-review: aligned internal auth with PR #9 (separate internal audiences, `scope`-claim operation scopes, `azp` + `sub` caller check, HTTPS) so one Keycloak realm serves both (§5). Exact replay runs before any dependency call (§5.1). Standing binds through the Collection receipt only, as in PR #9. Raised the signed `player_id` claim as Q7 (§5.2). |
 | **Owner** | ASAD (Workstream D — Gateway/Keycloak/Vue) |
 | **Required reviewers** | IHEB (Player identity mapping, integration), YOUNES and KUMAR (service-to-service authorization) |
 | **Requirements** | RED US-01, US-02; YELLOW US-05; TR-05, TR-15, TR-17 |
@@ -33,7 +34,7 @@ Current state (`main` `f1469a8`):
 2. **Keycloak's public endpoints are served through the Gateway** under `/auth`. That keeps "frontend talks only to the Gateway" (TR-05) literally true, including the login redirect.
 3. **Pinned public issuer:** `https://localhost:8443/auth/realms/hollow-parley`. It is a permanent identifier and must never change after the first player is provisioned.
 4. **User tokens are relayed, not exchanged.** The Gateway validates the user access token and forwards it unchanged. Each service validates it again (issuer, signature, expiry, its own audience).
-5. **Service-to-service calls use client-credentials tokens** issued to each calling service. Internal routes require the recipient's audience **and** a specific client role that no user token can carry.
+5. **Service-to-service calls use client-credentials tokens** issued to each calling service. Internal routes require the recipient's internal audience, the expected caller (`azp` + `sub`) **and** an operation scope, none of which a user token can carry.
 6. **A service token proves who is calling, not on whose behalf.** Every internal effect is also bound to its originating player and encounter: the recipient re-reads the authoritative admission or result from the owning service and checks it matches (§5.1).
 7. **Vue is a public OIDC client** using Authorization Code + PKCE (S256), with tokens held in memory only.
 8. **Passwords never reach our services.** Registration (US-01) and login (US-02) happen on Keycloak's own pages over HTTPS. Keycloak stores and verifies credentials.
@@ -98,37 +99,54 @@ Keycloak trusts proxy headers to work out the client's address, scheme and host,
 - Publish Keycloak directly on `https://localhost:8444` and record this as an explicit, justified TR-05 exception: the browser visits the IdP for login only, and never for game data.
 - The issuer becomes `https://localhost:8444/realms/hollow-parley`. This fallback must be decided **before** any player is provisioned in a shared environment.
 
-## 5. Clients, audiences and roles
+## 5. Clients, audiences and scopes
+
+Revision 3 adopts the internal-auth conventions already implemented and tested in Player's settlement code (PR #9), so one Keycloak realm works for every service: **a separate internal audience per service, operation scopes in the `scope` claim, and a caller check on both `azp` and `sub`.**
+
+**Audiences.** Each service has two audiences:
+
+| Service | Public audience | Internal audience |
+|---|---|---|
+| Player | `player-service` | `player-service-internal` |
+| Collection | `collection-service` | `collection-service-internal` |
+| Encounter | `encounter-service` | `encounter-service-internal` |
+
+The two audiences of a service must differ (PR #9 refuses to start internal routes otherwise). The exact strings are deployment configuration; these are the proposed defaults.
 
 | Keycloak client | Type | Grant | Used by | Access-token `aud` |
 |---|---|---|---|---|
-| `hollow-parley-web` | public | Authorization Code + PKCE S256 | Vue | `hollow-parley-gateway`, `player-service`, `collection-service`, `encounter-service` (audience mappers) |
-| `player-service` | confidential | client credentials | Player → Collection | `collection-service` |
-| `encounter-service` | confidential | client credentials | Encounter → Collection, Player | `collection-service`, `player-service` |
-| `collection-service` | confidential | client credentials | Collection → Encounter, Player (binding lookups, §5.1) | `encounter-service`, `player-service` |
+| `hollow-parley-web` | public | Authorization Code + PKCE S256 | Vue | `hollow-parley-gateway` and the three **public** audiences. Never an internal audience. |
+| `encounter-service` | confidential | client credentials | Encounter → Collection, Player | each target's public **and** internal audience (Player's validator requires both, as in PR #9) |
+| `player-service` | confidential | client credentials | Player → Collection | `collection-service`, `collection-service-internal` |
+| `collection-service` | confidential | client credentials | Collection → Encounter, Player (binding lookups, §5.1) | public + internal audiences of Encounter and Player |
 | `hollow-parley-gateway` | bearer-only (audience) | — | — | — |
 
-**Internal roles.** These are client roles on the *recipient*, granted only to the *caller's* service account. They map one-to-one to the internal operations in rulebook §8.3.
+**Operation scopes.** These are Keycloak client scopes assigned only to the caller's client, delivered in the space-separated `scope` claim, and named `<recipient>:<resource>:read|write` following PR #9's `player:standing:*`.
 
-| Recipient | Role | Granted to | Internal operation |
+| Recipient | Scope | Granted to | Internal operation |
 |---|---|---|---|
-| collection-service | `starter-grant:write` | `player-service` | `PUT /internal/v1/players/{playerId}/starter-grant` |
-| collection-service | `team-snapshot:create` | `encounter-service` | `POST /internal/v1/team-snapshots` |
-| collection-service | `capture:write` | `encounter-service` | `PUT /internal/v1/encounter-captures/{encounterId}` |
-| collection-service | `capture-receipt:read` | `encounter-service`, `player-service` | `GET /internal/v1/encounter-captures/{encounterId}` |
-| player-service | `player-snapshot:create` | `encounter-service` | `POST /internal/v1/player-snapshots` |
-| player-service | `standing:write` | `encounter-service` | `PUT /internal/v1/encounter-standing/{encounterId}` |
-| player-service | `standing-receipt:read` | `encounter-service` | `GET /internal/v1/encounter-standing/{encounterId}` |
-| player-service | `onboarding:read` | `collection-service` | `GET /internal/v1/players/{playerId}/onboarding` (**new**, §5.1) |
-| encounter-service | `admission:read` | `collection-service`, `player-service` | `GET /internal/v1/admissions/{encounterId}` (**new**, §5.1) |
-| encounter-service | `result:read` | `collection-service`, `player-service` | `GET /internal/v1/results/{encounterId}` (**new**, §5.1) |
+| Player | `player:standing:write` | `encounter-service` | `PUT /internal/v1/encounter-standing/{encounterId}` (**implemented in PR #9**) |
+| Player | `player:standing:read` | `encounter-service` | `GET /internal/v1/encounter-standing/{encounterId}` (**implemented in PR #9**) |
+| Player | `player:snapshot:write` | `encounter-service` | `POST /internal/v1/player-snapshots` |
+| Player | `player:onboarding:read` | `collection-service` | `GET /internal/v1/players/{playerId}/onboarding` (**new**, §5.1) |
+| Collection | `collection:starter-grant:write` | `player-service` | `PUT /internal/v1/players/{playerId}/starter-grant` |
+| Collection | `collection:team-snapshot:write` | `encounter-service` | `POST /internal/v1/team-snapshots` |
+| Collection | `collection:capture:write` | `encounter-service` | `PUT /internal/v1/encounter-captures/{encounterId}` |
+| Collection | `collection:capture:read` | `encounter-service`, `player-service` | `GET /internal/v1/encounter-captures/{encounterId}` |
+| Encounter | `encounter:admission:read` | `collection-service`, `player-service` | `GET /internal/v1/admissions/{encounterId}` (**new**, §5.1) |
+| Encounter | `encounter:result:read` | `collection-service` | `GET /internal/v1/results/{encounterId}` (**new**, §5.1) |
 
-The three **new** read-only routes are proposals that the owning service has to accept (§10, Q3 and Q6).
+The **new** read-only routes are proposals that the owning service has to accept (§10, Q3 and Q6).
 
 **Authorization rules every service enforces:**
 
-- **`/api/v1/**`:** a valid **user** token with the service's audience **and** `azp = hollow-parley-web`. The `azp` check matters: a service's client-credentials token can carry the same audience, and must still be rejected on public routes (`401`). The player is derived from `(iss, sub)` through Player's mapping, never from a body, path or header. A request for another player's resource gets the uniform public `404 RESOURCE_NOT_FOUND`.
-- **`/internal/v1/**`:** a valid **service** token with the service's audience, `azp` equal to the expected calling client, **and** the exact role listed above in `resource_access.<recipient>.roles`. User tokens never carry these roles, so a user token gets `403`, even though user tokens also list the service audiences.
+- **`/api/v1/**`:** a valid **user** token with the service's public audience and `azp = hollow-parley-web`. Rejected if the token carries the service's **internal** audience or a configured service caller's `azp`/`sub` (as PR #9's `publicApi` check does). The player is derived from `(iss, sub)` through Player's mapping, never from a body, path or header. A request for another player's resource gets the uniform public `404 RESOURCE_NOT_FOUND`.
+- **`/internal/v1/**`:** HTTPS only, plus a valid **service** token that has:
+  - the service's public **and** internal audience
+  - `azp` equal to the configured calling client **and** `sub` equal to that client's configured service-account subject
+  - the exact operation scope listed above
+
+  User tokens never carry an internal audience, so they're rejected.
 - **Effect routes also pass the binding check in §5.1.** Caller identity alone is not enough.
 - **Unsigned headers** (`X-Player-Id`, etc.) are never trusted for identity.
 
@@ -138,8 +156,16 @@ A service token shows **which service** is calling and **which operation** it ma
 
 **Chosen: authenticated lookup at the source of truth.** Before applying any internal effect, the recipient re-reads the authoritative record from the service that owns it and checks that the request matches it field by field. Request bodies are treated as claims to verify, never as facts.
 
-- The lookup goes to the **configured origin** of the owning service, never to a URL from the request, using the recipient's own service token and a `*:read` role from the table above.
-- This is the same pattern rulebook §7.2 step 5 already uses for Player verifying the Collection receipt. It only extends it to every effect.
+- The lookup goes to the **configured origin** of the owning service, never to a URL from the request, using the recipient's own service token and a `*:read` scope from the table above.
+- This is the same pattern rulebook §7.2 step 5 already uses for Player verifying the Collection receipt, and that PR #9 implements. It only extends it to every effect.
+
+**Order of checks (same as PR #9).** For every effect route:
+
+1. Authenticate and authorize the caller (§5).
+2. Validate the request shape.
+3. **Look up a durable receipt for this exact semantic command, and replay it if one exists.** No dependency is called for an exact replay, so a retry after a lost acknowledgement still works while the owning service is down.
+4. Only for a fresh command: run the binding lookup below.
+5. Apply the effect under the normal sequence and locking rules.
 
 | Internal effect | Caller | Recipient looks up | Must match |
 |---|---|---|---|
@@ -147,7 +173,9 @@ A service token shows **which service** is calling and **which operation** it ma
 | `POST /internal/v1/team-snapshots` | Encounter | Encounter `GET /internal/v1/admissions/{encounterId}` | `playerId`, `encounterId`, `expectedTeamVersion`, `rulesVersion`; admission still pending |
 | `POST /internal/v1/player-snapshots` | Encounter | Encounter `GET /internal/v1/admissions/{encounterId}` | `playerId`, `encounterId`, `tier`, `rulesVersion`; admission still pending |
 | `PUT …/encounter-captures/{encounterId}` | Encounter | Encounter `GET /internal/v1/results/{encounterId}` | `playerId`, `encounterId`, `resultSeq`, `resultDigest`, `rulesVersion`, `policyDigest`, `outcome`, `tier`, `speciesId` |
-| `PUT …/encounter-standing/{encounterId}` | Encounter | Encounter `GET /internal/v1/results/{encounterId}` **and** Collection `GET …/encounter-captures/{encounterId}` | All result fields above, plus `collectionReceiptId` and `collectionReceiptDigest` (rulebook §7.2 step 5) |
+| `PUT …/encounter-standing/{encounterId}` | Encounter | Collection `GET …/encounter-captures/{encounterId}` only (**as implemented in PR #9**) | `collectionReceiptId`, `collectionReceiptDigest`, `playerId`, `encounterId`, `resultSeq`, `resultDigest`, `rulesVersion`, `policyDigest`, `outcome`, `tier`, `speciesId` (rulebook §7.2 step 5) |
+
+**Why Standing doesn't also read Encounter's result.** The Collection receipt already carries every result field. Collection only issues it after its own lookup has checked those fields against Encounter's result (the capture row above). So the receipt is a verified copy of the result, and a second Encounter lookup from Player would add a dependency without adding protection. PR #9 does exactly this.
 
 **Outcomes of the check** (to agree with the owners; all use the §8.1 error envelope and apply no effect):
 
@@ -156,16 +184,25 @@ A service token shows **which service** is calling and **which operation** it ma
 | Referenced admission/result/onboarding doesn't exist | `403 FORBIDDEN`, not retryable |
 | Exists but a field differs from the request | `409 KEY_CONFLICT`, not retryable |
 | Owning service unreachable or times out | `503 DEPENDENCY_UNAVAILABLE`, retryable |
-| Matches | Continue to the normal idempotency/sequence checks |
+| Matches | Continue to apply the effect under the normal sequence rules |
 
-**Read routes** (`GET …-receipt`, `GET …/admissions`, `GET …/results`) return only the one record named in the path to a caller holding the matching `*:read` role, and never list records.
+**Read routes** (`GET …-receipt`, `GET …/admissions`, `GET …/results`) return only the one record named in the path to a caller holding the matching `*:read` scope, and never list records.
+
+### 5.2 The signed `player_id` claim (open question for IHEB)
+
+PR #9 also requires Encounter's service token to carry a signed `player_id` claim equal to the command's `playerId`. I see two problems with making that part of the baseline:
+
+1. **Keycloak can't issue it as-is.** A client-credentials token is minted for the *client*, not for a player. Keycloak has no built-in way to put a different `player_id` into each token. That would need a custom protocol-mapper extension in our Keycloak image, or token exchange. Token exchange needs a live user token, which has already expired when settlement retries (§5.1, alternatives).
+2. **Even if minted, it doesn't bind more than the body does.** Encounter would ask Keycloak for whichever `player_id` it wants, so the claim proves only "Encounter said so", which the authenticated request body already shows. The real binding is the check against the source record. For Standing, that's the Collection receipt verification PR #9 already performs.
+
+**Proposal:** keep everything else from PR #9, and drop the `player_id` requirement. Alternatively, keep the claim optional and enforce "if present, it must equal `playerId`", relying on the receipt binding either way. If the team prefers to keep the claim mandatory, I'd add a small Keycloak mapper extension in DRAFT-48, and we'd document that it adds no binding beyond the body. This is Q7 in §10.
 
 **Alternatives considered:**
 
 - **Forwarding the user's token as actor proof.** Rejected: settlement runs after the result commits and can retry long after the 5-minute user token has expired (rulebook §7.2).
 - **Encounter-signed actor assertions (JWS).** Possible, but it adds a second signing key to manage and rotate. Recipients would still have to trust Encounter's assertion, which is no stronger than reading Encounter's record directly. We can revisit it if lookup latency becomes a problem.
 
-**Why relay instead of token exchange.** Multi-audience user tokens mean a user token accepted by one service is accepted by the others for **that same user's** public routes. This is the same authority the Gateway already grants that user, and internal effects stay protected by role checks. Token exchange (narrowing `aud` per hop) adds Keycloak configuration and a network round-trip per request for little gain at this scale. We can revisit it if the course's security lab requires per-hop audience narrowing.
+**Why relay instead of token exchange.** Multi-audience user tokens mean a user token accepted by one service is accepted by the others for **that same user's** public routes. This is the same authority the Gateway already grants that user, and internal effects stay protected by internal audiences, caller checks and scopes. Token exchange (narrowing `aud` per hop) adds Keycloak configuration and a network round-trip per request for little gain at this scale. We can revisit it if the course's security lab requires per-hop audience narrowing.
 
 **Gateway responsibilities:**
 
@@ -259,6 +296,8 @@ ENCOUNTER_SERVICE_CLIENT_SECRET=replace_with_local_secret
 | Q2 | Is routing Keycloak through the Gateway (`/auth`) acceptable, or does the team prefer the §4 fallback? Must be settled before any shared environment provisions players. | ASAD + IHEB | DRAFT-48 |
 | Q3 | §5.1 gives Collection outbound calls (binding lookups to Encounter and Player), so it now has a client. **YOUNES:** OK with doing these lookups before each effect? **IHEB:** OK with adding `GET /internal/v1/players/{playerId}/onboarding`? | YOUNES, IHEB | DRAFT-49, DRAFT-33 |
 | Q6 | **KUMAR:** OK with Encounter exposing read-only `GET /internal/v1/admissions/{encounterId}` and `GET /internal/v1/results/{encounterId}` for the §5.1 binding checks? | KUMAR | DRAFT-50 |
+| Q7 | **IHEB:** for PR #9's signed `player_id` claim, drop it, make it optional, or keep it mandatory with a Keycloak mapper extension (§5.2)? | IHEB, ASAD | PR #9, DRAFT-48 |
+| Q8 | Final audience strings (`*-internal` proposed) and each service-account `sub`, which Keycloak generates per environment and must be passed to services as configuration (PR #9's `encounterSubject`). | IHEB, ASAD | DRAFT-48 |
 | Q4 | Final Vue dev origin and port (`http://localhost:5173`?). It is needed for exact redirect URIs and CORS. | ASAD | DRAFT-24 |
 | Q5 | Should US-05 include an account deletion or export path? It isn't in the RED/YELLOW scope as paraphrased; confirm against the Project backlog. | IHEB | DRAFT-07 |
 
@@ -273,7 +312,7 @@ ENCOUNTER_SERVICE_CLIENT_SECRET=replace_with_local_secret
 **Negative / risks**
 
 - The Gateway must proxy Keycloak correctly (forwarded headers, path prefix). This is verified in DRAFT-48.
-- Multi-audience user tokens are broader than strictly needed. This is mitigated by role-gated internal routes and short lifetimes.
+- Multi-audience user tokens are broader than strictly needed. This is mitigated by separate internal audiences, scope-gated internal routes and short lifetimes.
 - The issuer is permanent. Changing the host or port later needs a Player identity migration.
 - Keycloak adds a container and a database to Compose, with startup ordering via health checks (DRAFT-48).
 - The §5.1 lookups add one internal round-trip per effect, plus three small read-only routes for their owners to build. Settlement is already asynchronous, so the latency doesn't block gameplay.
@@ -298,9 +337,14 @@ Use a test-only issuer and JWKS in CI, with no real credentials.
 | Bad signature / unknown `kid` after refetch / `alg=none` / HS256 | 401 |
 | Blank `sub` | 401 (already enforced by Player) |
 | User token on `/internal/v1/**` | 403 |
-| Service token with audience but wrong role | 403 |
-| Service token with correct audience and role, and a request matching the source record | 2xx |
-| Service token from the wrong calling client (`azp`), even with the role | 403 |
+| Service token with both audiences but the wrong scope | 403 |
+| Service token with only the public audience (no internal audience) | 403 |
+| Token with the right `azp` but a different `sub` | 403 |
+| Internal route over plain HTTP | Rejected (HTTPS required) |
+| Service token with both audiences, right caller and scope, and a request matching the source record | 2xx |
+| Exact replay of an already-settled command while the dependency (e.g. Collection) is down | Original receipt returned; no dependency call |
+| Service token from the wrong calling client (`azp`), even with the scope | 403 |
+| User token carrying an internal audience on a public route (misconfigured realm) | 401 |
 | Internal effect with no actor context (missing `playerId` or `encounterId`) | 400 |
 | Internal effect for an admission/result that doesn't exist (forged actor) | 403, no effect applied |
 | Internal effect whose `playerId`, `resultSeq`, `resultDigest` or outcome differs from the source record (wrong player/result) | 409 `KEY_CONFLICT`, no effect applied |
