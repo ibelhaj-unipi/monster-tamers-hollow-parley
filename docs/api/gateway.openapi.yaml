@@ -1,0 +1,1242 @@
+openapi: 3.1.0
+info:
+  title: Hollow Parley Gateway API
+  version: 0.1.0
+  summary: External HTTPS API exposed by the Gateway to the Vue frontend.
+  description: |
+    **Status: PROPOSED (DRAFT-51).** Not implemented. This is the only API the
+    browser may call (TR-05). It is built from rulebook v1.0 §8.1–§8.3 and
+    ADR-0001 (identity and tokens).
+
+    **Authority.** The Gateway does not own game data. Each operation names its
+    upstream owner in `x-upstream`. When a service owner publishes their own
+    OpenAPI contract (Player: `player-service.openapi.yaml`; Collection:
+    DRAFT-49; Encounter: DRAFT-50), that contract wins on payload details and
+    this file must be updated to match in the same PR.
+
+    **Implemented today:** only the Player operations marked
+    `x-implementation-status: IMPLEMENTED_UPSTREAM` exist, and only directly on
+    Player Service. Nothing is reachable through a Gateway yet.
+
+    **Not exposed:**
+    - Every `/internal/**` route. The Gateway never forwards these and returns
+      `404 RESOURCE_NOT_FOUND`.
+    - Keycloak. Its login pages are proxied at `/auth/realms/hollow-parley/**`
+      (ADR-0001 §4). They are an OIDC browser flow, not part of this JSON API,
+      and the Keycloak admin console/API is blocked.
+
+    **Wire rules (rulebook §8.1):**
+    - IDs are opaque UUIDs; times are UTC RFC 3339.
+    - Standing amounts and `resultSeq` values are canonical decimal **strings**.
+      Clients must not convert them through JavaScript `Number`.
+    - Unknown or malformed fields on mutations are rejected with `400`.
+    - Every error uses `ErrorResponse`. A technical failure is never reported as
+      a Rebuff outcome.
+    - Mutating `POST` operations require `Idempotency-Key`. Reuse the same key
+      when retrying the same user action.
+    - List operations take `limit` and optional `cursor`, and return
+      `{items, nextCursor}`.
+  license:
+    name: Proprietary (course project)
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: https://localhost:8443
+    description: Local Gateway (HTTPS only; trust the stack CA per ADR-0002)
+security:
+  - bearerJwt: []
+tags:
+  - name: Player
+    description: Identity, Charter, Standing/Rank and onboarding (owner IHEB).
+  - name: Collection
+    description: Species catalogue, owned collection and saved team (owner YOUNES).
+  - name: Encounter
+    description: Sightings, encounters, results and history (owner KUMAR).
+
+paths:
+  /api/v1/players/me:
+    post:
+      tags: [Player]
+      operationId: provisionSelfProfile
+      summary: Provision or retrieve my player profile
+      description: |
+        Call once after login. Identity comes from the validated token
+        (`iss`, `sub`), never from the request. No body is used. Returns `201`
+        whether the profile is new or already existed (existing Player
+        contract).
+      x-upstream: player-service
+      x-implementation-status: IMPLEMENTED_UPSTREAM
+      responses:
+        '201':
+          description: Profile provisioned or retrieved.
+          headers:
+            Location:
+              schema:
+                type: string
+                const: /api/v1/players/me
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/players/me/state:
+    get:
+      tags: [Player]
+      operationId: getSelfState
+      summary: Read my committed Charter, Standing, Rank and onboarding status
+      description: |
+        Read-only. Pending rewards are not included in `standing`. Poll this
+        after starting onboarding to see `onboardingStatus` change.
+      x-upstream: player-service
+      x-implementation-status: PARTIAL_UPSTREAM
+      responses:
+        '200':
+          description: Current committed state.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerState'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/players/me/charter:
+    put:
+      tags: [Player]
+      operationId: selectSelfCharter
+      summary: Choose my Charter (once)
+      description: |
+        The first choice returns `201`. Repeating the same choice returns `200`
+        with no change. A different choice later returns
+        `409 CHARTER_ALREADY_SELECTED`.
+      x-upstream: player-service
+      x-implementation-status: IMPLEMENTED_UPSTREAM
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [charter]
+              properties:
+                charter:
+                  $ref: '#/components/schemas/Charter'
+      responses:
+        '201':
+          description: Charter recorded.
+          headers:
+            Location:
+              schema:
+                type: string
+                const: /api/v1/players/me/charter
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerState'
+        '200':
+          description: Same choice repeated; nothing changed.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerState'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/players/me/onboarding:
+    post:
+      tags: [Player]
+      operationId: startSelfOnboarding
+      summary: Start onboarding (grants the three starters once)
+      description: |
+        Asynchronous. Returns `202` with a stable onboarding ID per player; an
+        exact replay returns the original acknowledgement. Requires a Charter.
+        Progress is read from `GET /api/v1/players/me/state`
+        (`onboardingStatus`).
+      x-upstream: player-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rulesVersion]
+              properties:
+                rulesVersion:
+                  $ref: '#/components/schemas/Version'
+      responses:
+        '202':
+          description: Onboarding accepted (or exact replay).
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingAck'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/RuleRejected'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/species:
+    get:
+      tags: [Collection]
+      operationId: listSpecies
+      summary: Browse the species catalogue
+      description: Ten configured species, ordered by ascending `speciesId`.
+      x-upstream: collection-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of species.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpeciesPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/species/{speciesId}:
+    get:
+      tags: [Collection]
+      operationId: getSpecies
+      summary: View one species' characteristics and image
+      x-upstream: collection-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - $ref: '#/components/parameters/SpeciesId'
+      responses:
+        '200':
+          description: The species.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Species'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/collection/me:
+    get:
+      tags: [Collection]
+      operationId: listSelfCollection
+      summary: View the species I own and their Bonds
+      description: |
+        One entry per owned species, ordered by ascending `speciesId`. Shows
+        committed ownership only; captures still pending settlement are not
+        included.
+      x-upstream: collection-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of owned entries.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollectionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/teams/me:
+    get:
+      tags: [Collection]
+      operationId: getSelfTeam
+      summary: View my saved team and whether it is valid
+      x-upstream: collection-service
+      x-implementation-status: NOT_IMPLEMENTED
+      responses:
+        '200':
+          description: The saved team, including server-side validity.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      tags: [Collection]
+      operationId: replaceSelfTeam
+      summary: Save my ordered team (first member is Lead)
+      description: |
+        Send `expectedTeamVersion: null` for the first save, otherwise the
+        current `teamVersion`. Repeating an identical change returns the same
+        result. A stale version with different content returns
+        `409 VERSION_CONFLICT`. Collection decides `valid` and
+        `validationCodes`; the client must not treat its own checks as
+        authoritative. An empty list is accepted as an invalid draft.
+      x-upstream: collection-service
+      x-implementation-status: NOT_IMPLEMENTED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamUpdate'
+      responses:
+        '200':
+          description: Team saved (or identical replay).
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/RuleRejected'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/sightings/me:
+    get:
+      tags: [Encounter]
+      operationId: getSelfSighting
+      summary: View my current open sighting
+      description: Never creates a sighting. `404` when none is open.
+      x-upstream: encounter-service
+      x-implementation-status: NOT_IMPLEMENTED
+      responses:
+        '200':
+          description: The open sighting.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sighting'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags: [Encounter]
+      operationId: requestSelfSighting
+      summary: Request a sighting at a tier I have unlocked
+      description: |
+        `201` creates a new sighting. If one is already open, `200` returns it
+        unchanged; asking again (even with another tier) is not a reroll. The
+        tier must be unlocked by my committed Rank.
+      x-upstream: encounter-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tier, rulesVersion]
+              properties:
+                tier:
+                  $ref: '#/components/schemas/Tier'
+                rulesVersion:
+                  $ref: '#/components/schemas/Version'
+      responses:
+        '201':
+          description: New sighting created.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sighting'
+        '200':
+          description: An open sighting already existed and is returned unchanged.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sighting'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/RuleRejected'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/encounters:
+    post:
+      tags: [Encounter]
+      operationId: startEncounter
+      summary: Start an encounter with my open sighting and saved team
+      description: |
+        Asynchronous. Returns `202` with an operation to poll (`Location`).
+        The request carries only references and expected versions: no stats,
+        results or rewards. An exact replay returns the original
+        acknowledgement.
+      x-upstream: encounter-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EncounterStart'
+      responses:
+        '202':
+          description: Admission accepted for processing (or exact replay).
+          headers:
+            Location:
+              description: The operation to poll, `/api/v1/encounter-operations/{operationId}`.
+              schema:
+                type: string
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncounterOperation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/RuleRejected'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    get:
+      tags: [Encounter]
+      operationId: listSelfEncounters
+      summary: View my encounter history
+      description: Newest first (`recordedAt` descending, then `encounterId`).
+      x-upstream: encounter-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of past encounters.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncounterHistoryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/encounter-operations/{operationId}:
+    get:
+      tags: [Encounter]
+      operationId: getEncounterOperation
+      summary: Poll an encounter I started
+      description: |
+        The gameplay gate is released at `RESULT_RECORDED`: from then on I may
+        request a new sighting and encounter, even while rewards are still
+        settling. `RECONCILED` means rewards are applied. `REQUIRES_REVIEW`
+        means settlement needs operator attention; the recorded outcome does
+        not change.
+      x-upstream: encounter-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Current operation status.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncounterOperation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/encounters/{encounterId}:
+    get:
+      tags: [Encounter]
+      operationId: getSelfEncounter
+      summary: View one past encounter in full
+      description: |
+        Immutable result with snapshots and calculation trace, plus the
+        current settlement status. Another player's encounter returns the
+        same `404` as a missing one.
+      x-upstream: encounter-service
+      x-implementation-status: NOT_IMPLEMENTED
+      parameters:
+        - name: encounterId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: The encounter result.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncounterResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+components:
+  securitySchemes:
+    bearerJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Keycloak access token for client `hollow-parley-web` (ADR-0001). The
+        Gateway checks issuer, signature, expiry and audience, then forwards
+        the token unchanged; each service checks it again.
+
+  headers:
+    CorrelationId:
+      description: Generated by the Gateway for every request and also returned in error bodies. Quote it when reporting a problem.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        One key per user action, reused unchanged on every retry of that
+        action. The same key with a different body returns `409 KEY_CONFLICT`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._~-]+$'
+    Limit:
+      name: limit
+      in: query
+      required: true
+      description: Page size. The upper bound is deployment configuration; 100 is the proposed default.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque value from a previous page's `nextCursor`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+    SpeciesId:
+      name: speciesId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+
+  responses:
+    BadRequest:
+      description: '`INVALID_REQUEST`: malformed body, unknown fields, missing `Idempotency-Key` or invalid query values.'
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: |
+        Missing or invalid bearer token (wrong issuer or audience, expired,
+        not yet valid, bad signature or blank subject). Returned by the
+        Gateway before any upstream call where possible.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: |
+        `RESOURCE_NOT_FOUND`. Used uniformly for missing resources, other
+        players' resources, unknown routes and any `/internal/**` path.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: |
+        One of `KEY_CONFLICT`, `VERSION_CONFLICT`, `CHARTER_ALREADY_SELECTED`,
+        `GAMEPLAY_IN_PROGRESS`, `SIGHTING_UNAVAILABLE` or `RULESET_MISMATCH`.
+        These are not game outcomes.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RuleRejected:
+      description: '`TEAM_INVALID` or `NOT_READY` under the approved rules.'
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimited:
+      description: '`RATE_LIMITED` by the Gateway. Retry after `Retry-After` seconds.'
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unavailable:
+      description: |
+        `DEPENDENCY_UNAVAILABLE` (upstream down, timed out or failed TLS
+        verification) or `RULESET_UNAVAILABLE`. `retryable` is true. Never
+        shown to the player as a Rebuff.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    Version:
+      type: string
+      minLength: 1
+      maxLength: 128
+    DecimalString:
+      type: string
+      pattern: '^(0|[1-9][0-9]*)$'
+      description: Nonnegative integer as a canonical decimal string. Do not parse with JavaScript Number.
+    Timestamp:
+      type: string
+      format: date-time
+      description: UTC, RFC 3339.
+
+    ErrorCode:
+      type: string
+      enum:
+        - INVALID_REQUEST
+        - UNAUTHENTICATED
+        - FORBIDDEN
+        - RESOURCE_NOT_FOUND
+        - KEY_CONFLICT
+        - VERSION_CONFLICT
+        - CHARTER_ALREADY_SELECTED
+        - GAMEPLAY_IN_PROGRESS
+        - SIGHTING_UNAVAILABLE
+        - RULESET_MISMATCH
+        - TEAM_INVALID
+        - NOT_READY
+        - RATE_LIMITED
+        - RULESET_UNAVAILABLE
+        - DEPENDENCY_UNAVAILABLE
+      description: |
+        Rulebook §8.1 codes plus `UNAUTHENTICATED`/`FORBIDDEN` (named codes for
+        the 401/403 rows) and `RATE_LIMITED` (Gateway only). `FORBIDDEN` is not
+        expected on public routes; it exists for consistency with internal
+        services.
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable, correlationId]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          description: Human-readable; never contains tokens, secrets or internal hostnames.
+        retryable:
+          type: boolean
+        correlationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+
+    Charter:
+      type: string
+      enum: [DROVER, WAYFINDER, MEDIATOR]
+    Rank:
+      type: integer
+      enum: [1, 2, 3]
+      description: 1 Initiate (0–29 Standing), 2 Envoy (30–119), 3 Warden (120+).
+    Tier:
+      type: integer
+      enum: [1, 2, 3]
+      description: Tier 1 needs Rank 1, Tier 2 needs Rank 2, Tier 3 needs Rank 3.
+    Bond:
+      type: integer
+      minimum: 1
+      maximum: 5
+    Habitat:
+      type: string
+      enum: [MARSH, CANOPY, CAVERN, DUNES, CLIFF]
+    Rarity:
+      type: string
+      enum: [COMMON, UNCOMMON, RARE]
+    Axis:
+      type: string
+      enum: [FORCE, CUNNING, EMPATHY]
+    Trait:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: Proposed encoding of rulebook §4.1 traits; `axis` is present only for SWAY. YOUNES's DRAFT-49 contract is authoritative.
+      properties:
+        kind:
+          type: string
+          enum: [STEADFAST, MIRROR, SWAY, PACK, KEYSTONE]
+        axis:
+          $ref: '#/components/schemas/Axis'
+    Attributes:
+      type: object
+      additionalProperties: false
+      required: [force, cunning, empathy]
+      properties:
+        force:
+          type: integer
+          minimum: 0
+          maximum: 10
+        cunning:
+          type: integer
+          minimum: 0
+          maximum: 10
+        empathy:
+          type: integer
+          minimum: 0
+          maximum: 10
+    AxisFlags:
+      type: object
+      additionalProperties: false
+      required: [force, cunning, empathy]
+      properties:
+        force:
+          type: boolean
+        cunning:
+          type: boolean
+        empathy:
+          type: boolean
+
+    PlayerProfile:
+      type: object
+      required: [playerId, displayName]
+      properties:
+        playerId:
+          $ref: '#/components/schemas/Uuid'
+        displayName:
+          type: [string, 'null']
+    OnboardingStatus:
+      type: string
+      enum: [NOT_STARTED, PENDING, READY]
+      description: '`NOT_STARTED` is proposed for players who have not called onboarding yet.'
+    PlayerState:
+      type: object
+      required: [playerId, charter, standing, rank]
+      description: |
+        `playerId`, `charter`, `standing` and `rank` are implemented on Player
+        Service today. The other fields are in rulebook §8.3 but not yet
+        implemented.
+      properties:
+        playerId:
+          $ref: '#/components/schemas/Uuid'
+        charter:
+          oneOf:
+            - $ref: '#/components/schemas/Charter'
+            - type: 'null'
+        standing:
+          $ref: '#/components/schemas/DecimalString'
+        rank:
+          $ref: '#/components/schemas/Rank'
+        progressionVersion:
+          $ref: '#/components/schemas/Version'
+        appliedResultSeq:
+          $ref: '#/components/schemas/DecimalString'
+        onboardingStatus:
+          $ref: '#/components/schemas/OnboardingStatus'
+        rulesVersion:
+          $ref: '#/components/schemas/Version'
+    OnboardingAck:
+      type: object
+      additionalProperties: false
+      required: [onboardingId, status]
+      properties:
+        onboardingId:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          type: string
+          enum: [PENDING, READY]
+
+    Species:
+      type: object
+      additionalProperties: false
+      required: [speciesId, speciesVersion, name, imageUrl, baseAttributes, habitat, trait, rarity]
+      properties:
+        speciesId:
+          $ref: '#/components/schemas/Uuid'
+        speciesVersion:
+          $ref: '#/components/schemas/Version'
+        name:
+          type: string
+          minLength: 1
+        imageUrl:
+          type: string
+          format: uri-reference
+          description: |
+            Must be a Gateway-relative path (for example `/media/species/...`)
+            or an asset bundled with the frontend, so the browser never
+            contacts an internal service directly (TR-05).
+        baseAttributes:
+          $ref: '#/components/schemas/Attributes'
+        habitat:
+          $ref: '#/components/schemas/Habitat'
+        trait:
+          $ref: '#/components/schemas/Trait'
+        rarity:
+          $ref: '#/components/schemas/Rarity'
+    SpeciesPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Species'
+        nextCursor:
+          type: [string, 'null']
+    CollectionEntry:
+      type: object
+      additionalProperties: false
+      required: [speciesId, speciesVersion, bond, entryVersion]
+      properties:
+        speciesId:
+          $ref: '#/components/schemas/Uuid'
+        speciesVersion:
+          $ref: '#/components/schemas/Version'
+        bond:
+          $ref: '#/components/schemas/Bond'
+        entryVersion:
+          $ref: '#/components/schemas/Version'
+    CollectionPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CollectionEntry'
+        nextCursor:
+          type: [string, 'null']
+    Team:
+      type: object
+      additionalProperties: false
+      required: [teamVersion, orderedSpeciesIds, valid, validationCodes, rulesVersion]
+      properties:
+        teamVersion:
+          $ref: '#/components/schemas/Version'
+        orderedSpeciesIds:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          description: The first entry is Lead. Zero entries is a saved but invalid draft.
+          items:
+            $ref: '#/components/schemas/Uuid'
+        valid:
+          type: boolean
+          description: Decided by Collection. An encounter needs a valid team of one to three owned species.
+        validationCodes:
+          type: array
+          items:
+            type: string
+          description: Reasons the team is invalid; empty when valid. Code values are defined by Collection (DRAFT-49).
+        rulesVersion:
+          $ref: '#/components/schemas/Version'
+    TeamUpdate:
+      type: object
+      additionalProperties: false
+      required: [expectedTeamVersion, orderedSpeciesIds, rulesVersion]
+      properties:
+        expectedTeamVersion:
+          oneOf:
+            - $ref: '#/components/schemas/Version'
+            - type: 'null'
+          description: '`null` for the first save, otherwise the current `teamVersion`.'
+        orderedSpeciesIds:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+        rulesVersion:
+          $ref: '#/components/schemas/Version'
+
+    Sighting:
+      type: object
+      additionalProperties: false
+      required: [sightingId, sightingVersion, speciesId, tier, rulesVersion]
+      properties:
+        sightingId:
+          $ref: '#/components/schemas/Uuid'
+        sightingVersion:
+          $ref: '#/components/schemas/Version'
+        speciesId:
+          $ref: '#/components/schemas/Uuid'
+        tier:
+          $ref: '#/components/schemas/Tier'
+        rulesVersion:
+          $ref: '#/components/schemas/Version'
+    EncounterStart:
+      type: object
+      additionalProperties: false
+      required: [sightingId, expectedSightingVersion, expectedTeamVersion, rulesVersion]
+      properties:
+        sightingId:
+          $ref: '#/components/schemas/Uuid'
+        expectedSightingVersion:
+          $ref: '#/components/schemas/Version'
+        expectedTeamVersion:
+          $ref: '#/components/schemas/Version'
+        rulesVersion:
+          $ref: '#/components/schemas/Version'
+    OperationStatus:
+      type: string
+      enum:
+        - ADMISSION_PENDING
+        - ADMISSION_REJECTED
+        - RESOLVING
+        - RESULT_RECORDED
+        - RECONCILED
+        - REQUIRES_REVIEW
+    EncounterOperation:
+      type: object
+      additionalProperties: false
+      required: [operationId, status, encounterId, rejectionCode]
+      properties:
+        operationId:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          $ref: '#/components/schemas/OperationStatus'
+        encounterId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+          description: Present once admitted; `null` while pending or when rejected.
+        rejectionCode:
+          oneOf:
+            - $ref: '#/components/schemas/ErrorCode'
+            - type: 'null'
+          description: Set only when `status` is `ADMISSION_REJECTED`.
+    Outcome:
+      type: string
+      enum: [FLAWLESS_ACCORD, ACCORD, TRUCE, REBUFF]
+    EffectsStatus:
+      type: string
+      enum: [PENDING, RECONCILED, REQUIRES_REVIEW]
+      description: Reward settlement progress. Changes over time; the recorded outcome never does.
+    EncounterSummary:
+      type: object
+      additionalProperties: false
+      required: [encounterId, resultSeq, tier, speciesId, participatingSpeciesIds, outcome, recordedAt, effectsStatus]
+      description: Proposed list-item shape for history (US-23); KUMAR's DRAFT-50 contract is authoritative.
+      properties:
+        encounterId:
+          $ref: '#/components/schemas/Uuid'
+        resultSeq:
+          $ref: '#/components/schemas/DecimalString'
+        tier:
+          $ref: '#/components/schemas/Tier'
+        speciesId:
+          $ref: '#/components/schemas/Uuid'
+        participatingSpeciesIds:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/Uuid'
+        outcome:
+          $ref: '#/components/schemas/Outcome'
+        recordedAt:
+          $ref: '#/components/schemas/Timestamp'
+        effectsStatus:
+          $ref: '#/components/schemas/EffectsStatus'
+    EncounterHistoryPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EncounterSummary'
+        nextCursor:
+          type: [string, 'null']
+    TeamSnapshotMember:
+      type: object
+      required: [speciesId, speciesVersion, baseAttributes, bond, habitat, trait, rarity, entryVersion]
+      properties:
+        speciesId:
+          $ref: '#/components/schemas/Uuid'
+        speciesVersion:
+          $ref: '#/components/schemas/Version'
+        baseAttributes:
+          $ref: '#/components/schemas/Attributes'
+        bond:
+          $ref: '#/components/schemas/Bond'
+        habitat:
+          $ref: '#/components/schemas/Habitat'
+        trait:
+          $ref: '#/components/schemas/Trait'
+        rarity:
+          $ref: '#/components/schemas/Rarity'
+        entryVersion:
+          $ref: '#/components/schemas/Version'
+    TeamSnapshot:
+      type: object
+      required: [snapshotId, encounterId, playerId, teamVersion, rulesVersion, contentVersion, collectionAppliedResultSeq, members]
+      properties:
+        snapshotId:
+          $ref: '#/components/schemas/Uuid'
+        encounterId:
+          $ref: '#/components/schemas/Uuid'
+        playerId:
+          $ref: '#/components/schemas/Uuid'
+        teamVersion:
+          $ref: '#/components/schemas/Version'
+        rulesVersion:
+          $ref: '#/components/schemas/Version'
+        contentVersion:
+          $ref: '#/components/schemas/Version'
+        collectionAppliedResultSeq:
+          $ref: '#/components/schemas/DecimalString'
+        members:
+          type: array
+          minItems: 1
+          maxItems: 3
+          description: In team order; the first member is Lead.
+          items:
+            $ref: '#/components/schemas/TeamSnapshotMember'
+    PlayerSnapshot:
+      type: object
+      required: [snapshotId, encounterId, playerId, tier, charter, charterVersion, standing, rank, progressionVersion, playerAppliedResultSeq, rulesVersion]
+      properties:
+        snapshotId:
+          $ref: '#/components/schemas/Uuid'
+        encounterId:
+          $ref: '#/components/schemas/Uuid'
+        playerId:
+          $ref: '#/components/schemas/Uuid'
+        tier:
+          $ref: '#/components/schemas/Tier'
+        charter:
+          $ref: '#/components/schemas/Charter'
+        charterVersion:
+          $ref: '#/components/schemas/Version'
+        standing:
+          $ref: '#/components/schemas/DecimalString'
+        rank:
+          $ref: '#/components/schemas/Rank'
+        progressionVersion:
+          $ref: '#/components/schemas/Version'
+        playerAppliedResultSeq:
+          $ref: '#/components/schemas/DecimalString'
+        rulesVersion:
+          $ref: '#/components/schemas/Version'
+    EncounterResult:
+      type: object
+      required: [playerId, encounterId, resultSeq, rulesVersion, contentVersion, policyDigest, resultDigest, sightingSnapshot, teamSnapshot, playerSnapshot, calculationTrace, rawMet, met, outcome, recordedAt, effectsStatus]
+      description: Rulebook §8.2 `Result`. Every field except `effectsStatus` is immutable.
+      properties:
+        playerId:
+          $ref: '#/components/schemas/Uuid'
+        encounterId:
+          $ref: '#/components/schemas/Uuid'
+        resultSeq:
+          $ref: '#/components/schemas/DecimalString'
+        rulesVersion:
+          $ref: '#/components/schemas/Version'
+        contentVersion:
+          $ref: '#/components/schemas/Version'
+        policyDigest:
+          type: string
+          minLength: 1
+        resultDigest:
+          type: string
+          minLength: 1
+        sightingSnapshot:
+          type: object
+          description: Frozen sighting, wild species and draws. Exact shape defined by Encounter (DRAFT-50).
+        teamSnapshot:
+          $ref: '#/components/schemas/TeamSnapshot'
+        playerSnapshot:
+          $ref: '#/components/schemas/PlayerSnapshot'
+        calculationTrace:
+          type: object
+          description: Every stage of the rulebook §4.2 algorithm, wild draws/jitter, base and final demands and the Steadfast choice. Exact shape defined by Encounter (DRAFT-50).
+        rawMet:
+          $ref: '#/components/schemas/AxisFlags'
+        met:
+          $ref: '#/components/schemas/AxisFlags'
+        outcome:
+          $ref: '#/components/schemas/Outcome'
+        recordedAt:
+          $ref: '#/components/schemas/Timestamp'
+        effectsStatus:
+          $ref: '#/components/schemas/EffectsStatus'
