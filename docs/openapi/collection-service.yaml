@@ -1,0 +1,125 @@
+openapi: 3.1.0
+info:
+  title: Monster Tamers Collection Service API
+  version: 1.0.0
+  description: Species catalogue endpoints. All routes require a valid bearer JWT.
+servers:
+  - url: https://collection-service
+paths:
+  /api/v1/species:
+    get:
+      operationId: listSpecies
+      summary: List catalogue species
+      security:
+        - bearerJwt: []
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: One page of catalogue species, sorted by name ascending.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, size, totalElements, totalPages]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Species' }
+                  page: { type: integer }
+                  size: { type: integer }
+                  totalElements: { type: integer, format: int64 }
+                  totalPages: { type: integer }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /api/v1/species/{id}:
+    get:
+      operationId: getSpecies
+      summary: Read species details
+      security:
+        - bearerJwt: []
+      parameters:
+        - $ref: '#/components/parameters/SpeciesId'
+      responses:
+        '200':
+          description: Species details.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Species' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/species/{id}/image:
+    get:
+      operationId: getSpeciesImage
+      summary: Read a species placeholder image
+      security:
+        - bearerJwt: []
+      parameters:
+        - $ref: '#/components/parameters/SpeciesId'
+      responses:
+        '200':
+          description: SVG placeholder image. Cacheable for one day.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: 'max-age=86400, public' }
+            X-Content-Type-Options:
+              schema: { type: string, const: nosniff }
+          content:
+            image/svg+xml:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  securitySchemes:
+    bearerJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    SpeciesId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    InvalidRequest:
+      description: Invalid UUID or pagination parameter.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ApiProblem' }
+    Unauthenticated:
+      description: Missing or invalid bearer JWT.
+    NotFound:
+      description: Unknown species or unavailable image.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ApiProblem' }
+  schemas:
+    Species:
+      type: object
+      required: [id, name, description, image, force, cunning, empathy]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        image: { type: string, format: uri-reference }
+        force: { type: integer, minimum: 0, maximum: 10 }
+        cunning: { type: integer, minimum: 0, maximum: 10 }
+        empathy: { type: integer, minimum: 0, maximum: 10 }
+        rarity: { type: [string, 'null'], enum: [COMMON, UNCOMMON, RARE, null] }
+    ApiProblem:
+      type: object
+      required: [type, title, status, detail, instance]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }

@@ -14,8 +14,8 @@ import it.unipi.monstertamers.collectionservice.persistence.Species;
 public final class CollectionDtos {
 	private CollectionDtos() { }
 
-	public record SpeciesView(UUID id, String name, String description, String image, int force, int cunning, int empathy) {
-		static SpeciesView from(Species s) { return new SpeciesView(s.getId(), s.getName(), s.getDescription(), s.getImageReference(), s.getForce(), s.getCunning(), s.getEmpathy()); }
+	public record SpeciesView(UUID id, String name, String description, String image, int force, int cunning, int empathy, String rarity) {
+		public static SpeciesView from(Species s) { return new SpeciesView(s.getId(), s.getName(), s.getDescription(), "/api/v1/species/" + s.getId() + "/image", s.getForce(), s.getCunning(), s.getEmpathy(), s.getRarity() == null ? null : s.getRarity().name()); }
 	}
 	public record MonsterView(UUID id, SpeciesView species, String nickname, int bond, OffsetDateTime obtainedAt) {
 		static MonsterView from(OwnedMonster m) { return new MonsterView(m.getId(), SpeciesView.from(m.getSpecies()), m.getNickname(), m.getBond(), m.getObtainedAt()); }

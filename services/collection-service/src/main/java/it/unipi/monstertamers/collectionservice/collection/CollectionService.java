@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -25,7 +27,20 @@ public class CollectionService {
 	}
 
 	@Transactional(readOnly = true)
-	public List<CollectionDtos.SpeciesView> catalogue() { return species.findAll().stream().map(CollectionDtos.SpeciesView::from).toList(); }
+	public org.springframework.data.domain.Page<CollectionDtos.SpeciesView> catalogue(int page, int size) {
+		return species.findAll(PageRequest.of(page, size, Sort.by("name").ascending())).map(CollectionDtos.SpeciesView::from);
+	}
+
+	@Transactional(readOnly = true)
+	public CollectionDtos.SpeciesView species(UUID id) {
+		return species.findById(id).map(CollectionDtos.SpeciesView::from)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Species not found"));
+	}
+
+	@Transactional(readOnly = true)
+	public Species speciesEntity(UUID id) {
+		return species.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Species not found"));
+	}
 
 	@Transactional(readOnly = true)
 	public List<CollectionDtos.MonsterView> collection(UUID playerId) { return owned.findAllByPlayerIdOrderByObtainedAtAsc(playerId).stream().map(CollectionDtos.MonsterView::from).toList(); }

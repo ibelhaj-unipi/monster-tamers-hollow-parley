@@ -14,9 +14,6 @@ public class CollectionController {
 	private final CollectionService service;
 	public CollectionController(CollectionService service) { this.service = service; }
 
-	@GetMapping("/species")
-	public List<CollectionDtos.SpeciesView> species() { return service.catalogue(); }
-
 	@GetMapping("/me/monsters")
 	public List<CollectionDtos.MonsterView> myCollection(@AuthenticationPrincipal Jwt jwt) { return service.collection(playerId(jwt)); }
 
