@@ -21,9 +21,10 @@ GET for completion. Neither state GET nor profile provisioning grants monsters.
 JWT signatures, issuer and public audience use the existing decoder. All tokens
 now require `exp` and `iat`, nonblank `sub`, valid `nbf` when present, and a
 30-second skew. New onboarding routes also enforce client identity and HTTPS.
-Existing profile/Charter/state route authorization otherwise stays compatible
-with main. Public/internal audience separation on reward routes remains PR #9's
-responsibility; that branch is unchanged.
+Profile/Charter/state routes retain PR #9's public-token restrictions. Reward
+routes retain its Encounter identity, operation scope, internal audience and
+mandatory signed `player_id` checks. The onboarding PR is stacked on #9;
+the reward branch itself is unchanged.
 
 ## Collection consumer contract
 
@@ -130,9 +131,9 @@ mounts still belong to the platform TLS/identity milestone; base Compose is
 unchanged. Controlled component tests run real HTTPS and PostgreSQL.
 
 Run Maven `clean verify spotbugs:check`. The opt-in component command adds
-`-Dplayer.onboarding.live=true -Dplayer.live=true` and an optional
+`-Dplayer.onboarding.live=true -Dplayer.live=true -Dplayer.reward.live=true` and an optional
 `-Dplayer.newman=/path/to/newman`. It executes the onboarding Postman collection
-and the existing registration component suite. It verifies pending outage,
+and the existing registration and reward suites. It verifies pending outage,
 authenticated source lookup, successful receipt completion and restart replay
 while Collection is unavailable. Database tests cover concurrent starts,
 claims/completion, expired leases, lost local completion and runtime privileges.

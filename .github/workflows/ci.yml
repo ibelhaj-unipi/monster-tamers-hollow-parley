@@ -2,8 +2,7 @@ name: Continuous integration
 
 on:
   pull_request:
-    branches:
-      - main
+    types: [opened, synchronize, reopened, edited]
   push:
     branches:
       - main
@@ -49,6 +48,36 @@ jobs:
         id: component-tests
         run: set -o pipefail; python3 -m unittest discover -s tests/component/player-service -v 2>&1 | tee component-tests.log
 
+      - name: Validate Player and Collection consumer OpenAPI contracts
+        run: |
+          python3 -m venv "$RUNNER_TEMP/player-contracts"
+          "$RUNNER_TEMP/player-contracts/bin/pip" install openapi-spec-validator==0.9.0
+          "$RUNNER_TEMP/player-contracts/bin/python" - <<'PY'
+          import yaml
+          from openapi_spec_validator import validate
+          for path in ("docs/api/player-service.openapi.yaml", "docs/api/collection-starter-consumer.openapi.yaml"):
+              with open(path, encoding="utf-8") as source:
+                  validate(yaml.safe_load(source))
+              print(f"Validated {path}")
+          PY
+
+      - name: Set up Node.js for HTTPS component tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Install Newman
+        run: npm install --prefix "$RUNNER_TEMP/player-newman" newman@6.2.3 --no-audit --no-fund
+
+      - name: Run registration, reward and onboarding HTTPS component tests
+        id: https-tests
+        working-directory: services/player-service
+        run: >-
+          ./mvnw -B -Dtest=PlayerLiveComponentTests,PlayerRewardLiveTests,PlayerOnboardingLiveTests
+          -Dplayer.live=true -Dplayer.reward.live=true -Dplayer.onboarding.live=true
+          -Dplayer.newman="$RUNNER_TEMP/player-newman/node_modules/.bin/newman"
+          -Dsurefire.reportNameSuffix=live test
+
       - name: Scan Player Service Maven dependencies with Trivy
         id: trivy-scan
         uses: aquasecurity/trivy-action@76071ef0d7ec797419534a183b498b4d6366cf37 # v0.31.0
@@ -70,6 +99,7 @@ jobs:
           MAVEN_STATUS: ${{ steps.maven-tests.outcome }}
           SPOTBUGS_STATUS: ${{ steps.spotbugs.outcome }}
           COMPONENT_STATUS: ${{ steps.component-tests.outcome }}
+          HTTPS_STATUS: ${{ steps.https-tests.outcome }}
           TRIVY_STATUS: ${{ steps.trivy-scan.outcome }}
         run: |
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
@@ -78,12 +108,19 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          reports = glob.glob("services/player-service/target/surefire-reports/TEST-*.xml")
+          reports = [path for path in glob.glob("services/player-service/target/surefire-reports/TEST-*.xml")
+                     if not path.endswith("-live.xml")]
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           for report in reports:
               root = ET.parse(report).getroot()
               for key in totals:
                   totals[key] += int(root.attrib.get(key, 0))
+
+          live = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for report in glob.glob("services/player-service/target/surefire-reports/TEST-*-live.xml"):
+              root = ET.parse(report).getroot()
+              for key in live:
+                  live[key] += int(root.attrib.get(key, 0))
 
           component_counts = "not reported"
           try:
@@ -100,6 +137,7 @@ jobs:
           print(f"- Job: **{os.environ['JOB_STATUS']}**")
           print(f"- Maven tests: {totals['tests']} total, {totals['failures']} failures, {totals['errors']} errors, {totals['skipped']} skipped ({os.environ['MAVEN_STATUS'] or 'not run'}).")
           print(f"- Component tests: {component_counts} ({os.environ['COMPONENT_STATUS'] or 'not run'}).")
+          print(f"- HTTPS component tests: {live['tests']} total, {live['failures']} failures, {live['errors']} errors, {live['skipped']} skipped ({os.environ['HTTPS_STATUS'] or 'not run'}).")
           print(f"- SpotBugs: **{os.environ['SPOTBUGS_STATUS'] or 'not run'}**.")
           print(f"- Trivy dependency scan: **{os.environ['TRIVY_STATUS'] or 'not run'}**.")
           PY

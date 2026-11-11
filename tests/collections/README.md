@@ -30,3 +30,16 @@ the controlled HTTPS component fixture. Run through Maven with
 `-Dplayer.newman=/path/to/newman`. The fixture supplies test-only tokens, a pinned
 Collection server, PostgreSQL and the transition between folders. It then
 repeats Ready after restarting Player with Collection unavailable.
+
+## Reward settlement collection
+
+`player-reward-settlement.postman_collection.json` contains 18 requests for internal authorization, ordered base rewards, maximum-Bond bonus verification, immutable replay, conflicting payloads, receipt reads and missing Collection receipts. It uses generated service tokens and receipt fixtures supplied by the opt-in harness:
+
+```sh
+./mvnw -B -Dtest=PlayerRewardLiveTests -Dplayer.reward.live=true \
+  -Dplayer.newman=/tmp/hp-player-newman/node_modules/.bin/newman test
+```
+
+Run from `services/player-service` after installing Newman as above. The harness starts the real Player application over HTTPS, a disposable PostgreSQL database, and controlled HTTPS JWKS and Collection receipt endpoints. Both TLS peers use the generated certificate as an explicit trust anchor. Collection fixture requests require the temporary service credential. The harness closes and restarts the Spring application against the same database, then checks the stored receipt and Standing again.
+
+Generated tokens, certificates, passwords and raw reports stay in a private temporary directory and are removed after the run. This collection requires the fixture environment; do not point it at a shared database. Execution results are recorded in the reward-settlement milestone notes after running the harness.

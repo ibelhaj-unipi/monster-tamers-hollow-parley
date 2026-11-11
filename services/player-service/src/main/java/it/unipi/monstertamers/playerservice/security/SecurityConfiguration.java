@@ -15,16 +15,19 @@ import it.unipi.monstertamers.playerservice.onboarding.OnboardingAuthorization;
 import it.unipi.monstertamers.playerservice.onboarding.OnboardingCorrelation;
 import it.unipi.monstertamers.playerservice.onboarding.OnboardingErrors;
 import it.unipi.monstertamers.playerservice.onboarding.OnboardingSettings;
+import it.unipi.monstertamers.playerservice.reward.RewardSettings;
+import it.unipi.monstertamers.playerservice.reward.RewardAuthorization;
 
 @Configuration
-@EnableConfigurationProperties(OnboardingSettings.class)
+@EnableConfigurationProperties({OnboardingSettings.class, RewardSettings.class})
 public class SecurityConfiguration {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
-            OnboardingSettings settings, @Value("${PLAYER_OIDC_AUDIENCE}") String audience) throws Exception {
+            OnboardingSettings settings, RewardSettings rewardSettings, @Value("${PLAYER_OIDC_AUDIENCE}") String audience) throws Exception {
         var authenticationConverter = new JwtAuthenticationConverter();
         var onboarding = new OnboardingAuthorization(settings,audience);
+        var rewards = new RewardAuthorization(rewardSettings,audience);
         return http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -34,11 +37,14 @@ public class SecurityConfiguration {
                     .accessDeniedHandler((request,response,error) -> OnboardingErrors.write(request,response,403,"FORBIDDEN")))
                 .authorizeHttpRequests(authorize -> authorize
                     .requestMatchers("/api/v1/players/me/onboarding").access((auth,context) ->
-                        new AuthorizationDecision(onboarding.allowed(auth.get(),context.getRequest(),false)))
+                        new AuthorizationDecision(onboarding.allowed(auth.get(),context.getRequest(),false)
+                            && rewards.publicApi(auth.get())))
                     .requestMatchers("/internal/v1/players/*/onboarding").access((auth,context) ->
                         new AuthorizationDecision(onboarding.allowed(auth.get(),context.getRequest(),true)))
+                    .requestMatchers("/internal/v1/encounter-standing/*").access((auth,context) ->
+                        new AuthorizationDecision(rewards.internal(auth.get(),context.getRequest())))
                     .requestMatchers("/internal/**").denyAll()
-                    .anyRequest().authenticated())
+                    .anyRequest().access((auth,context) -> new AuthorizationDecision(rewards.publicApi(auth.get()))))
                 .oauth2ResourceServer(resourceServer -> resourceServer
                     .authenticationEntryPoint((request,response,error) -> OnboardingErrors.write(request,response,401,"UNAUTHENTICATED"))
                     .accessDeniedHandler((request,response,error) -> OnboardingErrors.write(request,response,403,"FORBIDDEN"))

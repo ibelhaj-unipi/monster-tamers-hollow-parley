@@ -46,6 +46,9 @@ class PlayerOnboardingControllerTests {
         r.add("PLAYER_OIDC_ISSUER",()->ISSUER);r.add("PLAYER_OIDC_AUDIENCE",()->"player-test");
         r.add("PLAYER_OIDC_JWK_SET_URI",PlayerOnboardingControllerTests::jwks);
         r.add("player.onboarding.collection-subject",()->"collection-account");
+        r.add("player.rewards.internal-audience",()->"player-reward-internal");
+        r.add("player.rewards.encounter-client-id",()->"encounter-service");
+        r.add("player.rewards.encounter-subject",()->"encounter-account");
     }
     @BeforeEach void fixtures() {
         when(players.findByOidcIdentity(ISSUER,"human")).thenReturn(Optional.of(new Player(PLAYER,ISSUER,"human",null,null,null)));
@@ -152,6 +155,16 @@ class PlayerOnboardingControllerTests {
                 .contentType("application/json").content("{\"rulesVersion\":\"v1.0\"}"))
                 .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.retryable").value(true))
                 .andExpect(jsonPath("$.message").value("DEPENDENCY_UNAVAILABLE"));
+        verifyNoInteractions(repository);
+    }
+    @Test void rewardAndOnboardingCredentialsCannotCrossTheirRouteBoundaries() throws Exception {
+        mvc.perform(post(PUBLIC).secure(true).header("Authorization",token(Map.of("aud",List.of("player-test","player-reward-internal")))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/internal/v1/encounter-standing/"+UUID.randomUUID()).secure(true).header("Authorization",token(serviceClaims())))
+                .andExpect(status().isForbidden());
+        var encounter=Map.<String,Object>of("sub","encounter-account","azp","encounter-service",
+                "aud",List.of("player-test","player-reward-internal"),"scope","player:standing:read","player_id",PLAYER.toString());
+        mvc.perform(get(INTERNAL).secure(true).header("Authorization",token(encounter))).andExpect(status().isForbidden());
         verifyNoInteractions(repository);
     }
 }

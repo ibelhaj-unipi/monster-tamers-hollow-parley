@@ -152,12 +152,12 @@ class PlayerOnboardingPersistenceTests {
         assertThat(admin.queryForObject("SELECT count(*) FROM pg_proc WHERE proname IN ('start_onboarding','complete_onboarding','claim_onboarding','defer_onboarding') AND prosecdef AND proconfig @> ARRAY['search_path=pg_catalog, pg_temp']",Integer.class)).isEqualTo(4);
         assertThat(admin.queryForObject("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname='starter_onboarding'",String.class)).isEqualTo("player_migrator");
     }
-    @Test void separateMigrationLedgerIsRepeatableAndDoesNotReserveRewardV3() {
+    @Test void separateMigrationLedgerIsRepeatableWithoutChangingRewardV3() {
         var flyway=org.flywaydb.core.Flyway.configure().dataSource(DB.getJdbcUrl(),"player_migrator","migration-test-password")
                 .locations("classpath:db/migration").defaultSchema("player_service").schemas("player_service")
                 .placeholders(Map.of("runtime-role","player_runtime")).load();
         OnboardingMigrations.migrate(flyway);OnboardingMigrations.migrate(flyway);
-        assertThat(admin.queryForObject("SELECT max(version) FROM player_service.flyway_schema_history",String.class)).isEqualTo("2");
+        assertThat(admin.queryForObject("SELECT max(version) FROM player_service.flyway_schema_history",String.class)).isEqualTo("3");
         assertThat(admin.queryForObject("SELECT max(version) FROM player_service.onboarding_schema_history",String.class)).isEqualTo("1");
     }
 }
