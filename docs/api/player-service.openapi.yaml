@@ -1,13 +1,13 @@
 openapi: 3.1.0
 info:
   title: Player Service API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
-    Player-Service-only contract for the currently implemented self-profile
-    provisioning, state read and immutable Charter selection endpoints. This endpoint is not exposed through the API Gateway;
-    this specification makes no Gateway or HTTPS/TLS claim. JWT issuer and
-    audience values are deployment configuration and are intentionally not
-    specified here. State responses implement only local Charter/Standing/Rank; onboarding and approved cross-service version/status fields remain future integration work.
+    Player-owned profile, Charter, state and durable starter onboarding. New
+    onboarding routes require HTTPS; Gateway routing and shared-stack TLS remain
+    platform integration work. JWT issuer/audiences and caller identities are
+    deployment configuration. Tokens require exp/iat, nonblank sub and at most
+    30 seconds of clock skew. Player coordinates; Collection owns monster grants.
 paths:
   /api/v1/players/me:
     post:
@@ -97,7 +97,124 @@ paths:
           description: The authenticated profile has not been provisioned.
         '409':
           description: CHARTER_ALREADY_SELECTED; a different immutable selection exists.
+  /api/v1/players/me/onboarding:
+    post:
+      operationId: startSelfOnboarding
+      summary: Persist a recoverable request for the three fixed starters
+      description: >-
+        HTTPS and a validated web-client JWT are required. Identity is derived
+        from iss/sub. Requires a provisioned player and immutable Charter.
+        No species, player ID or result fields are accepted. Returns a stable
+        onboarding ID per player and the original PENDING acknowledgement on
+        every exact replay, including after READY. New HTTP keys cannot grant
+        again. Changed rulesVersion for an existing intent conflicts. Replay
+        precedes mutable rules validation. Progress is read from state; GET
+        never triggers grants. Collection outages and invalid receipts stay PENDING.
+      security:
+        - bearerJwt: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rulesVersion]
+              properties:
+                rulesVersion: {type: string, minLength: 1, maxLength: 256, examples: [v1.0]}
+      responses:
+        '202':
+          description: Durable pending acknowledgement, including exact replay.
+          headers:
+            X-Correlation-Id: {$ref: '#/components/headers/CorrelationId'}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [onboardingId, status]
+                properties:
+                  onboardingId: {type: string, format: uuid}
+                  status: {type: string, const: PENDING}
+        '400': {$ref: '#/components/responses/OnboardingError'}
+        '401': {$ref: '#/components/responses/OnboardingError'}
+        '403': {$ref: '#/components/responses/OnboardingError'}
+        '404': {$ref: '#/components/responses/OnboardingError'}
+        '409': {$ref: '#/components/responses/OnboardingError'}
+        '422': {$ref: '#/components/responses/OnboardingError'}
+        '503': {$ref: '#/components/responses/OnboardingError'}
+  /internal/v1/players/{playerId}/onboarding:
+    get:
+      operationId: readOnboardingSource
+      summary: Collection-only lookup of the persisted grant authorization
+      description: >-
+        HTTPS; valid JWT with Player public AND distinct internal audiences,
+        configured Collection azp AND service-account sub, and scope
+        player:onboarding:read. Returns only the named immutable intent with
+        its Charter prerequisite, including after completion. No list or grant
+        side effect. Gateway must never expose internal routes. Collection
+        compares these fields before a fresh effect; durable receipt replay
+        precedes this lookup on Collection. No signed player_id is needed on
+        this source-read operation.
+      security:
+        - bearerJwt: []
+      parameters:
+        - name: playerId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Persisted request and verified Charter prerequisite.
+          headers:
+            X-Correlation-Id: {$ref: '#/components/headers/CorrelationId'}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [playerId, grantId, rulesVersion, starterPolicyDigest, charterSelected, requested]
+                properties:
+                  playerId: {type: string, format: uuid}
+                  grantId: {type: string, format: uuid}
+                  rulesVersion: {type: string}
+                  starterPolicyDigest: {type: string, pattern: '^[0-9a-f]{64}$'}
+                  charterSelected: {type: boolean, const: true}
+                  requested: {type: boolean, const: true}
+        '400': {$ref: '#/components/responses/OnboardingError'}
+        '401': {$ref: '#/components/responses/OnboardingError'}
+        '403': {$ref: '#/components/responses/OnboardingError'}
+        '404': {$ref: '#/components/responses/OnboardingError'}
+        '503': {$ref: '#/components/responses/OnboardingError'}
 components:
+  headers:
+    CorrelationId:
+      schema: {type: string, minLength: 1, maxLength: 128}
+  responses:
+    OnboardingError:
+      description: >-
+        INVALID_REQUEST (400), UNAUTHENTICATED (401), FORBIDDEN (403),
+        RESOURCE_NOT_FOUND (404), KEY_CONFLICT or RULESET_MISMATCH (409),
+        NOT_READY/Charter missing (422), DEPENDENCY_UNAVAILABLE (503, retryable).
+        No new intent or completion is committed on rejection.
+      headers:
+        X-Correlation-Id: {$ref: '#/components/headers/CorrelationId'}
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [code, message, retryable, correlationId]
+            properties:
+              code: {type: string}
+              message: {type: string}
+              retryable: {type: boolean}
+              correlationId: {type: string}
   securitySchemes:
     bearerJwt:
       type: http
@@ -119,7 +236,7 @@ components:
             - 'null'
     PlayerState:
       type: object
-      required: [playerId, charter, standing, rank]
+      required: [playerId, charter, standing, rank, onboardingStatus, rulesVersion]
       properties:
         playerId:
           type: string
@@ -135,3 +252,10 @@ components:
           type: integer
           enum: [1, 2, 3]
           description: Rank 1 below 30 Standing, Rank 2 from 30, Rank 3 from 120.
+        onboardingStatus:
+          type: string
+          enum: [NOT_STARTED, PENDING, READY]
+          description: READY requires a verified persisted immutable Collection starter receipt.
+        rulesVersion:
+          type: string
+          description: Active rules before a request, then the intent's pinned rules.

@@ -1,0 +1,90 @@
+openapi: 3.1.0
+info:
+  title: Player consumer contract for Collection starter grants
+  version: 0.1.0
+  description: >-
+    Player-owned consumer proposal tested against controlled mocks. This does
+    not claim that Collection implements the endpoint. Collection owns monster
+    records, name-to-catalogue-ID mapping, atomic grants and durable receipts.
+servers:
+  - url: https://collection-service:8443
+security:
+  - serviceJwt: []
+paths:
+  /internal/v1/players/{playerId}/starter-grant:
+    put:
+      operationId: grantFixedStarters
+      summary: Atomically grant the fixed three starters once per player
+      description: >-
+        Require authenticated Player azp/sub, Collection public+internal audiences,
+        collection:starter-grant:write scope and HTTPS. Permanent per-player
+        semantic deduplication applies even with new HTTP keys/grant IDs/policies.
+        Exact receipt replay precedes mutable rules validation or source calls.
+        For a fresh grant, read Player's authenticated onboarding source and match
+        player, grant, rules and policy plus requested/Charter prerequisites.
+        Grant Mossgrum, Quillwick and Glimmoth at initial Bond 1 and persist the
+        immutable receipt in the same transaction. Retries never increase Bonds.
+      parameters:
+        - name: playerId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grantId, rulesVersion, starterPolicyDigest]
+              properties:
+                grantId: {type: string, format: uuid}
+                rulesVersion: {type: string, const: v1.0}
+                starterPolicyDigest:
+                  type: string
+                  const: 74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586
+      responses:
+        '201': {$ref: '#/components/responses/Receipt'}
+        '200': {$ref: '#/components/responses/Receipt'}
+        '400': {description: Malformed request; no effect.}
+        '401': {description: Invalid JWT; no effect.}
+        '403': {description: Wrong caller/scope or absent source context; no effect.}
+        '409': {description: Conflicting existing grant or mismatched source fields; no second grant.}
+        '503': {description: Source unavailable or technical failure; retryable and no unverified success.}
+components:
+  securitySchemes:
+    serviceJwt: {type: http, scheme: bearer, bearerFormat: JWT}
+  responses:
+    Receipt:
+      description: Immutable original grant receipt, including replay after later Bond growth.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StarterReceipt'
+  schemas:
+    StarterReceipt:
+      type: object
+      additionalProperties: false
+      required: [receiptId, playerId, grantId, rulesVersion, starterPolicyDigest, starters, collectionVersion, committedAt]
+      properties:
+        receiptId: {type: string, format: uuid}
+        playerId: {type: string, format: uuid}
+        grantId: {type: string, format: uuid}
+        rulesVersion: {type: string, const: v1.0}
+        starterPolicyDigest:
+          type: string
+          const: 74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586
+        starters:
+          type: array
+          minItems: 3
+          maxItems: 3
+          uniqueItems: true
+          items:
+            type: object
+            additionalProperties: false
+            required: [species, initialBond]
+            properties:
+              species: {type: string, enum: [Mossgrum, Quillwick, Glimmoth]}
+              initialBond: {type: integer, const: 1}
+        collectionVersion: {type: string, minLength: 1, maxLength: 256}
+        committedAt: {type: string, format: date-time}

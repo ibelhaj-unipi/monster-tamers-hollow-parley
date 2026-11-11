@@ -21,3 +21,12 @@ Execution status is recorded in the Player milestone evidence after the run. Do 
 The opt-in command completed successfully: **1 JUnit test, 0 failures, 0 errors, 0 skipped; Newman 9 requests, 14 assertions, 0 failures**. The live disposable PostgreSQL container's effective UID was asserted nonzero. The production initialization SQL and both current migrations ran before the runtime application started. This is fresh execution evidence for this milestone; the collection's historical draft description is preserved and does not imply production Compose/TLS acceptance.
 
 An independent minimal Docker bridge probe observed PostgreSQL readiness on its own loopback (exit 0), while a sibling container's `pg_isready -h test-server -t 3` returned no response (exit 2). The probe removed only its own temporary container/network. DNS and the precise host datapath cause were not independently isolated. The approved host-JVM component topology bypasses that unavailable test transport; it does not change the service architecture or prove Compose startup works.
+
+## Starter onboarding
+
+`player-onboarding.postman_collection.json` has Pending and Ready folders for
+the controlled HTTPS component fixture. Run through Maven with
+`-Dtest=PlayerOnboardingLiveTests -Dplayer.onboarding.live=true` and, if needed,
+`-Dplayer.newman=/path/to/newman`. The fixture supplies test-only tokens, a pinned
+Collection server, PostgreSQL and the transition between folders. It then
+repeats Ready after restarting Player with Collection unavailable.
