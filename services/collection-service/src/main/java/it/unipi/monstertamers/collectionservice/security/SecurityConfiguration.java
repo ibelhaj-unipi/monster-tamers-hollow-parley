@@ -20,6 +20,7 @@ public class SecurityConfiguration {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(authorize -> authorize
 						.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+						.requestMatchers("/internal/**").hasAuthority("SCOPE_collection.internal")
 						.anyRequest().authenticated())
 				.oauth2ResourceServer(resourceServer -> resourceServer.jwt(jwt -> jwt.jwtAuthenticationConverter(token -> {
 					if (token.getSubject() == null || token.getSubject().isBlank()) {
