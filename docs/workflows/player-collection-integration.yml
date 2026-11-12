@@ -43,6 +43,14 @@ jobs:
           git -C "$source" rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with: {distribution: temurin, java-version: '21'}
+      - name: Bootstrap Collection Maven wrapper
+        working-directory: ${{ env.COLLECTION_MODULE }}
+        run: |
+          for attempt in 1 2 3; do
+            if sh ./mvnw -B --version; then exit 0; fi
+            if test "$attempt" -lt 3; then sleep 5; fi
+          done
+          exit 1
       - name: Collection tests and PostgreSQL migrations
         working-directory: ${{ env.COLLECTION_MODULE }}
         run: sh ./mvnw -B clean verify
@@ -94,6 +102,14 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with: {distribution: temurin, java-version: '21'}
+      - name: Bootstrap Player Maven wrapper
+        working-directory: services/player-service
+        run: |
+          for attempt in 1 2 3; do
+            if sh ./mvnw -B --version; then exit 0; fi
+            if test "$attempt" -lt 3; then sleep 5; fi
+          done
+          exit 1
       - name: Player regression and SpotBugs
         working-directory: services/player-service
         run: ./mvnw -B clean verify spotbugs:check
@@ -165,6 +181,14 @@ jobs:
           git -C "$source" rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with: {distribution: temurin, java-version: '21'}
+      - name: Bootstrap Collection Maven wrapper
+        working-directory: ${{ env.COLLECTION_MODULE }}
+        run: |
+          for attempt in 1 2 3; do
+            if sh ./mvnw -B --version; then exit 0; fi
+            if test "$attempt" -lt 3; then sleep 5; fi
+          done
+          exit 1
       - name: Package unchanged provider for contract tests (component acceptance runs separately)
         working-directory: ${{ env.COLLECTION_MODULE }}
         run: sh ./mvnw -B -DskipTests package
