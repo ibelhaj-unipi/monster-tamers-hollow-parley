@@ -172,6 +172,19 @@ class PlayerProfileControllerTests {
 	}
 
     @Test
+    void timestampPolicyProtectsPublicProvisioningBeforePersistence() throws Exception {
+        var now = Instant.now();
+        for (Instant[] timestamps : new Instant[][]{
+                {null, now.plusSeconds(300)}, {now, null},
+                {now.minusSeconds(120), now.minusSeconds(45)}, {now.plusSeconds(120), now.plusSeconds(300)}}) {
+            mockMvc.perform(post("/api/v1/players/me").header("Authorization",
+                    bearerToken(ISSUER, AUDIENCE, TRUSTED_KEY, timestamps[0], timestamps[1])))
+                    .andExpect(status().isUnauthorized());
+        }
+        org.mockito.Mockito.verifyNoInteractions(playerRepository, states, stateService);
+    }
+
+    @Test
     void validatesCharterShapeAndNeverAcceptsClientStanding() throws Exception {
         String token = bearerToken(ISSUER, AUDIENCE, TRUSTED_KEY);
         for (String body : java.util.List.of("{}", "{\"charter\":null}", "{\"charter\":12}", "{\"charter\":\"OTHER\"}", "{\"charter\":\"DROVER\",\"standing\":100}")) {
@@ -251,9 +264,9 @@ class PlayerProfileControllerTests {
 		JWTClaimsSet.Builder claimsBuilder = new JWTClaimsSet.Builder()
 				.issuer(issuer)
 				.subject(SUBJECT)
-				.audience(audience)
-				.issueTime(Date.from(issuedAt))
-				.expirationTime(Date.from(expiresAt));
+				.audience(audience);
+		if (issuedAt != null) claimsBuilder.issueTime(Date.from(issuedAt));
+		if (expiresAt != null) claimsBuilder.expirationTime(Date.from(expiresAt));
 		if (notBefore != null) {
 			claimsBuilder.notBeforeTime(Date.from(notBefore));
 		}

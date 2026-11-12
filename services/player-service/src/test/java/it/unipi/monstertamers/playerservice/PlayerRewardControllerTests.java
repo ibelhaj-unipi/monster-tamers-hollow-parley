@@ -144,6 +144,79 @@ class PlayerRewardControllerTests {
         mvc.perform(get(path()).secure(true).header("Authorization", token(Map.of()))).andExpect(status().isForbidden());
     }
 
+    @Test
+    void missingExpirationAndIssuedAtAreRejectedBeforeSettlement() throws Exception {
+        for (String field : List.of("exp", "iat")) {
+            var claims = new HashMap<String, Object>(); claims.put(field, null);
+            mvc.perform(put(path()).secure(true).header("Authorization", token(claims))
+                    .contentType("application/json").content(command())).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void expirationAndIssuedAtBeyondThirtySecondToleranceAreRejected() throws Exception {
+        var now = Instant.now();
+        for (Map<String, Object> claims : List.<Map<String, Object>>of(
+                Map.of("iat", Date.from(now.minusSeconds(120)), "exp", Date.from(now.minusSeconds(45))),
+                Map.of("iat", Date.from(now.plusSeconds(120))),
+                Map.of("nbf", Date.from(now.plusSeconds(45))))) {
+            mvc.perform(put(path()).secure(true).header("Authorization", token(claims))
+                    .contentType("application/json").content(command())).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void correctlySignedMalformedTimestampClaimsAreRejected() throws Exception {
+        for (String field : List.of("exp", "iat", "nbf")) {
+            for (Object malformed : List.of("not-a-timestamp", "1794484800", true, List.of(1), Map.of("seconds", 1))) {
+                mvc.perform(put(path()).secure(true).header("Authorization", rawToken(Map.of(field, malformed)))
+                        .contentType("application/json").content(command())).andExpect(status().isUnauthorized());
+            }
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void reversedTimestampOrderIsRejected() throws Exception {
+        var now = Instant.now();
+        mvc.perform(put(path()).secure(true).header("Authorization", token(Map.of(
+                "iat", Date.from(now.plusSeconds(20)), "exp", Date.from(now.plusSeconds(10)))))
+                .contentType("application/json").content(command())).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void validServiceTokensWithinToleranceStillSettle() throws Exception {
+        when(service.apply(any())).thenReturn(new StandingReceiptRepository.SettlementResult(true, receipt(PLAYER)));
+        var now = Instant.now();
+        for (Map<String, Object> claims : List.<Map<String, Object>>of(
+                Map.of("iat", Date.from(now.minusSeconds(120)), "exp", Date.from(now.minusSeconds(20))),
+                Map.of("iat", Date.from(now.plusSeconds(20))),
+                Map.of("nbf", Date.from(now.plusSeconds(20))))) {
+            mvc.perform(put(path()).secure(true).header("Authorization", token(claims))
+                    .contentType("application/json").content(command())).andExpect(status().isCreated());
+        }
+    }
+
+    @Test
+    void receiptReadsApplyTheSameTimestampPolicy() throws Exception {
+        var missingExp = new HashMap<String, Object>(); missingExp.put("exp", null);
+        missingExp.put("scope", "player:standing:read");
+        mvc.perform(get(path()).secure(true).header("Authorization", token(missingExp))).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+    }
+
+    private static String rawToken(Map<String, Object> overrides) throws Exception {
+        var claims = new HashMap<>(SignedJWT.parse(token(Map.of()).substring(7)).getJWTClaimsSet().toJSONObject());
+        claims.putAll(overrides);
+        var jwt = new com.nimbusds.jose.JWSObject(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("fixture").build(),
+                new com.nimbusds.jose.Payload(claims));
+        jwt.sign(new RSASSASigner(KEY));
+        return "Bearer " + jwt.serialize();
+    }
+
     private static String path() { return "/internal/v1/encounter-standing/" + ENCOUNTER; }
     private static String command() throws Exception {
         return new ObjectMapper().writeValueAsString(new StandingCommand(PLAYER, ENCOUNTER, "1", "1".repeat(64), "v1", "2".repeat(64),

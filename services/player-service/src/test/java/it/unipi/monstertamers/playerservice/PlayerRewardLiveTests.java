@@ -50,6 +50,7 @@ class PlayerRewardLiveTests {
         String collectionToken = UUID.randomUUID().toString();
         Map<String, Object> fixtures = new LinkedHashMap<>();
         Map<String, String> values = new LinkedHashMap<>();
+        var collectionRequests = new java.util.concurrent.atomic.AtomicInteger();
         buildFixtures(playerId, fixtures, values);
         SSLContext oldContext = SSLContext.getDefault();
         HttpsServer jwks = null;
@@ -90,6 +91,7 @@ class PlayerRewardLiveTests {
                 try (var output = exchange.getResponseBody()) { output.write(publicKeys); }
             });
             jwks.createContext("/internal/v1/encounter-captures/", exchange -> {
+                collectionRequests.incrementAndGet();
                 if (!("Bearer " + collectionToken).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
                     exchange.sendResponseHeaders(401, -1); exchange.close(); return;
                 }
@@ -146,6 +148,8 @@ class PlayerRewardLiveTests {
             UUID other = UUID.randomUUID();
             values.put("otherActorToken", token(signing, issuer, "encounter-fixture", "player:standing:write", other, now));
             values.put("otherReadToken", token(signing, issuer, "encounter-fixture", "player:standing:read", other, now));
+            assertRejectedTokensLeaveDatabaseUnchanged(signing, origin, values, playerId, postgres.getJdbcUrl(), password, tls);
+            assertThat(collectionRequests.get()).isZero();
             Path environment = temporary.resolve("environment.json");
             new ObjectMapper().writeValue(environment.toFile(), Map.of("name", "disposable-local", "values",
                     values.entrySet().stream().map(entry -> Map.of("key", entry.getKey(), "value", entry.getValue(), "enabled", true)).toList()));
@@ -183,6 +187,57 @@ class PlayerRewardLiveTests {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { Files.deleteIfExists(path); }
             }
         }
+    }
+
+    private static void assertRejectedTokensLeaveDatabaseUnchanged(RSAKey signing, String origin,
+            Map<String, String> values, UUID playerId, String databaseUrl, String password, SSLContext tls) throws Exception {
+        var original = SignedJWT.parse(values.get("writeToken")).getJWTClaimsSet().toJSONObject();
+        var rejected = new LinkedHashMap<String, Integer>();
+        for (String field : java.util.List.of("exp", "iat")) {
+            var claims = new LinkedHashMap<>(original); claims.remove(field);
+            rejected.put(rawToken(signing, claims), 401);
+        }
+        var now = Instant.now();
+        for (Map<String, Object> overrides : java.util.List.<Map<String, Object>>of(
+                Map.of("iat", now.minusSeconds(120).getEpochSecond(), "exp", now.minusSeconds(45).getEpochSecond()),
+                Map.of("iat", now.plusSeconds(120).getEpochSecond()),
+                Map.of("exp", "not-a-timestamp"), Map.of("iat", true),
+                Map.of("aud", java.util.List.of("player-internal")))) {
+            var claims = new LinkedHashMap<>(original); claims.putAll(overrides);
+            rejected.put(rawToken(signing, claims), 401);
+        }
+        for (Map<String, Object> overrides : java.util.List.<Map<String, Object>>of(
+                Map.of("scope", "player:standing:read"), Map.of("player_id", UUID.randomUUID().toString()),
+                Map.of("player_id", "not-a-uuid"), Map.of("azp", "collection-service", "sub", "collection-account"))) {
+            var claims = new LinkedHashMap<>(original); claims.putAll(overrides);
+            rejected.put(rawToken(signing, claims), 403);
+        }
+        rejected.put(values.get("publicToken"), 403);
+        var http = java.net.http.HttpClient.newBuilder().sslContext(tls).build();
+        for (var invalid : rejected.entrySet()) {
+            var response = http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(origin
+                    + "/internal/v1/encounter-standing/" + values.get("encounter1")))
+                    .header("Authorization", "Bearer " + invalid.getKey()).header("Content-Type", "application/json")
+                    .PUT(java.net.http.HttpRequest.BodyPublishers.ofString(values.get("command1"))).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(invalid.getValue());
+            try (var connection = java.sql.DriverManager.getConnection(databaseUrl, "player_runtime", password);
+                    var state = connection.prepareStatement("SELECT standing::text,applied_result_seq::text FROM player_service.player_state WHERE player_id=?");
+                    var receipts = connection.prepareStatement("SELECT count(*) FROM player_service.standing_receipts WHERE player_id=?")) {
+                state.setObject(1, playerId); receipts.setObject(1, playerId);
+                try (var result = state.executeQuery()) {
+                    assertThat(result.next()).isTrue(); assertThat(result.getString(1)).isEqualTo("0"); assertThat(result.getString(2)).isEqualTo("0");
+                }
+                try (var result = receipts.executeQuery()) { assertThat(result.next()).isTrue(); assertThat(result.getInt(1)).isZero(); }
+            }
+        }
+        System.out.println("Rejected " + rejected.size() + " signed-token/authentication cases over HTTPS; Standing, sequence and receipts remained unchanged.");
+    }
+
+    private static String rawToken(RSAKey key, Map<String, Object> claims) throws Exception {
+        var jwt = new com.nimbusds.jose.JWSObject(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(),
+                new com.nimbusds.jose.Payload(claims));
+        jwt.sign(new RSASSASigner(key)); return jwt.serialize();
     }
 
     private static String token(RSAKey key, String issuer, String subject, String scope, UUID playerId, Instant now) throws Exception {

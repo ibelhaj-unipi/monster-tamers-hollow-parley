@@ -20,6 +20,7 @@ public class SecurityConfiguration {
     SecurityFilterChain securityFilterChain(HttpSecurity http, RewardSettings settings,
             @org.springframework.beans.factory.annotation.Value("${PLAYER_OIDC_AUDIENCE:}") String publicAudience) throws Exception {
         var authenticationConverter = new JwtAuthenticationConverter();
+        var timestamps = new RequiredJwtTimestampValidator();
         var rewardAuthorization = new RewardAuthorization(settings, publicAudience);
         return http
                 .csrf(csrf -> csrf.disable())
@@ -30,6 +31,9 @@ public class SecurityConfiguration {
                         .anyRequest().access((authentication, context) -> new AuthorizationDecision(
                                 rewardAuthorization.publicApi(authentication.get()))))
                 .oauth2ResourceServer(resourceServer -> resourceServer.jwt(jwt -> jwt.jwtAuthenticationConverter(token -> {
+                    if (timestamps.validate(token).hasErrors()) {
+                        throw new InvalidBearerTokenException("JWT timestamp claims are invalid");
+                    }
                     if (token.getSubject() == null || token.getSubject().isBlank()) {
                         throw new InvalidBearerTokenException("A nonblank subject claim is required");
                     }

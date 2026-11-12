@@ -216,12 +216,17 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: Valid signature, issuer, audience and subject are required. exp and
+        iat must be valid timestamps with exp after iat. Expiration, future issuance
+        and optional nbf use a 30-second clock tolerance.
     internalServiceJwt:
       type: http
       scheme: bearer
       bearerFormat: JWT
       description: Encounter service JWT with configured azp/subject, both Player/internal
-        audiences, operation scope and signed player_id. HTTPS is required.
+        audiences, operation scope and signed player_id. Valid exp and iat are required,
+        with exp after iat and a 30-second tolerance for expiration, future issuance and
+        optional nbf. HTTPS is required.
   schemas:
     PlayerProfileResponse:
       type: object
