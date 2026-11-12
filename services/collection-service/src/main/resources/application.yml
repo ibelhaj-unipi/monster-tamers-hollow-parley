@@ -21,5 +21,12 @@ spring:
           audiences: ${COLLECTION_OIDC_AUDIENCE}
 
 collection:
-  team:
-    max-size: ${COLLECTION_TEAM_MAX_SIZE:3}
+  catalogue:
+    max-limit: ${COLLECTION_CATALOGUE_MAX_LIMIT:100}
+
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    certificate: ${COLLECTION_TLS_CERTIFICATE:/run/secrets/collection-tls-cert}
+    certificate-private-key: ${COLLECTION_TLS_PRIVATE_KEY:/run/secrets/collection-tls-key}

@@ -4,10 +4,10 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
-import it.unipi.monstertamers.collectionservice.config.TeamLimits;
+import it.unipi.monstertamers.collectionservice.config.CatalogueLimits;
 
 @SpringBootApplication
-@EnableConfigurationProperties(TeamLimits.class)
+@EnableConfigurationProperties({CatalogueLimits.class})
 public class CollectionServiceApplication {
 
 	public static void main(String[] args) {

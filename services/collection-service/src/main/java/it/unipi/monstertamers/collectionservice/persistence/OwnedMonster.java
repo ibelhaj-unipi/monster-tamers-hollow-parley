@@ -32,6 +32,9 @@ public class OwnedMonster {
 	@Column(nullable = false)
 	private int bond;
 
+	@Column(name = "entry_version", nullable = false)
+	private long entryVersion;
+
 	@Column(name = "obtained_at", nullable = false)
 	private OffsetDateTime obtainedAt;
 
@@ -76,6 +79,8 @@ public class OwnedMonster {
 	public int getBond() {
 		return bond;
 	}
+
+	public long getEntryVersion() { return entryVersion; }
 
 	public OffsetDateTime getObtainedAt() {
 		return obtainedAt;

@@ -10,5 +10,4 @@ public interface OwnedMonsterRepository extends JpaRepository<OwnedMonster, UUID
 
 	java.util.Optional<OwnedMonster> findByIdAndPlayerId(UUID id, UUID playerId);
 
-	boolean existsByPlayerIdAndSourceReference(UUID playerId, String sourceReference);
 }

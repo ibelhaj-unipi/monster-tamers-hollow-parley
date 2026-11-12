@@ -17,7 +17,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-import it.unipi.monstertamers.collectionservice.config.TeamLimits;
+import it.unipi.monstertamers.collectionservice.config.CatalogueLimits;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -35,7 +35,7 @@ class CollectionServiceApplicationTests {
 	private MockMvc mockMvc;
 
 	@Autowired
-	private TeamLimits teamLimits;
+	private CatalogueLimits catalogueLimits;
 
 	@DynamicPropertySource
 	static void configureRuntime(DynamicPropertyRegistry registry) {
@@ -49,7 +49,7 @@ class CollectionServiceApplicationTests {
 
 	@Test
 	void applicationContextStartsAndHealthIsPublic() throws Exception {
-		assertThat(teamLimits.maxSize()).isEqualTo(3);
+		assertThat(catalogueLimits.maxLimit()).isEqualTo(100);
 		mockMvc.perform(get("/api/v1/health"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("UP"));

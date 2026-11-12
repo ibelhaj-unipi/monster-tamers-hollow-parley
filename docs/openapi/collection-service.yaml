@@ -2,42 +2,61 @@ openapi: 3.1.0
 info:
   title: Monster Tamers Collection Service API
   version: 1.0.0
-  description: Species catalogue endpoints. All routes require a valid bearer JWT.
+  description: >-
+    Implemented authenticated catalogue routes only. Collection and team player
+    routes remain disabled until Player issuer/subject identity mapping is
+    agreed. Internal grant and snapshot effects are disabled until their
+    source-bound service authorization contracts are implemented.
 servers:
-  - url: https://collection-service
+  - url: https://collection-service:8443
 paths:
-  /api/v1/species:
+  /api/v1/health:
     get:
-      operationId: listSpecies
-      summary: List catalogue species
-      security:
-        - bearerJwt: []
-      parameters:
-        - name: page
-          in: query
-          schema: { type: integer, minimum: 0, default: 0 }
-        - name: size
-          in: query
-          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      operationId: health
+      summary: Read service health
       responses:
         '200':
-          description: One page of catalogue species, sorted by name ascending.
+          description: Service is responding.
           content:
             application/json:
               schema:
                 type: object
-                required: [items, page, size, totalElements, totalPages]
+                required: [status]
+                properties:
+                  status: { type: string, const: UP }
+  /api/v1/species:
+    get:
+      operationId: listSpecies
+      summary: List species in speciesId order
+      security:
+        - bearerJwt: []
+      parameters:
+        - name: limit
+          in: query
+          required: true
+          description: Maximum is controlled by COLLECTION_CATALOGUE_MAX_LIMIT (default 100; configured maximum 500).
+          schema: { type: integer, minimum: 1, maximum: 500 }
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque URL-safe cursor returned by the prior page.
+          schema: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: One cursor page of catalogue entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
                 properties:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/Species' }
-                  page: { type: integer }
-                  size: { type: integer }
-                  totalElements: { type: integer, format: int64 }
-                  totalPages: { type: integer }
+                  nextCursor: { type: [string, 'null'] }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-  /api/v1/species/{id}:
+  /api/v1/species/{speciesId}:
     get:
       operationId: getSpecies
       summary: Read species details
@@ -47,14 +66,14 @@ paths:
         - $ref: '#/components/parameters/SpeciesId'
       responses:
         '200':
-          description: Species details.
+          description: Species definition.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Species' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-  /api/v1/species/{id}/image:
+  /api/v1/species/{speciesId}/image:
     get:
       operationId: getSpeciesImage
       summary: Read a species placeholder image
@@ -64,7 +83,7 @@ paths:
         - $ref: '#/components/parameters/SpeciesId'
       responses:
         '200':
-          description: SVG placeholder image. Cacheable for one day.
+          description: Generated SVG placeholder; cached for one day.
           headers:
             Cache-Control:
               schema: { type: string, example: 'max-age=86400, public' }
@@ -84,42 +103,59 @@ components:
       bearerFormat: JWT
   parameters:
     SpeciesId:
-      name: id
+      name: speciesId
       in: path
       required: true
       schema: { type: string, format: uuid }
   responses:
     InvalidRequest:
-      description: Invalid UUID or pagination parameter.
+      description: Malformed UUID, cursor, or limit.
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/ApiProblem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
     Unauthenticated:
-      description: Missing or invalid bearer JWT.
-    NotFound:
-      description: Unknown species or unavailable image.
+      description: Missing or invalid bearer token.
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/ApiProblem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    NotFound:
+      description: Species or image is not available.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
   schemas:
     Species:
       type: object
-      required: [id, name, description, image, force, cunning, empathy]
+      additionalProperties: false
+      required: [speciesId, speciesVersion, name, imageUrl, baseAttributes, habitat, trait, rarity]
       properties:
-        id: { type: string, format: uuid }
+        speciesId: { type: string, format: uuid }
+        speciesVersion: { type: string, minLength: 1 }
         name: { type: string }
-        description: { type: string }
-        image: { type: string, format: uri-reference }
-        force: { type: integer, minimum: 0, maximum: 10 }
-        cunning: { type: integer, minimum: 0, maximum: 10 }
-        empathy: { type: integer, minimum: 0, maximum: 10 }
-        rarity: { type: [string, 'null'], enum: [COMMON, UNCOMMON, RARE, null] }
-    ApiProblem:
+        imageUrl: { type: string, format: uri-reference }
+        baseAttributes:
+          type: object
+          additionalProperties: false
+          required: [force, cunning, empathy]
+          properties:
+            force: { type: integer, minimum: 0, maximum: 10 }
+            cunning: { type: integer, minimum: 0, maximum: 10 }
+            empathy: { type: integer, minimum: 0, maximum: 10 }
+        habitat: { type: string, enum: [MARSH, CANOPY, CAVERN, DUNES, CLIFF] }
+        trait:
+          type: object
+          additionalProperties: false
+          required: [kind, axis]
+          properties:
+            kind: { type: string, enum: [STEADFAST, MIRROR, SWAY, PACK, KEYSTONE] }
+            axis: { type: [string, 'null'], enum: [FORCE, CUNNING, EMPATHY, null] }
+        rarity: { type: string, enum: [COMMON, UNCOMMON, RARE] }
+    ApiError:
       type: object
-      required: [type, title, status, detail, instance]
+      additionalProperties: false
+      required: [code, message, retryable, correlationId]
       properties:
-        type: { type: string, format: uri-reference }
-        title: { type: string }
-        status: { type: integer }
-        detail: { type: string }
-        instance: { type: string, format: uri-reference }
+        code: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        correlationId: { type: string, minLength: 1 }

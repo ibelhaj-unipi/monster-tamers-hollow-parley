@@ -8,6 +8,7 @@ import jakarta.persistence.IdClass;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Basic;
 
 @Entity
 @Table(name = "team_member", schema = "collection_service")
@@ -24,6 +25,10 @@ public class TeamMember {
 	@JoinColumn(name = "owned_monster_id", nullable = false)
 	private OwnedMonster ownedMonster;
 
+	@Basic(optional = false)
+	@Column(name = "player_id", nullable = false, updatable = false)
+	private java.util.UUID playerId;
+
 	@Column(nullable = false)
 	private int position;
 
@@ -33,6 +38,7 @@ public class TeamMember {
 	public TeamMember(Team team, OwnedMonster ownedMonster, int position) {
 		this.team = team;
 		this.ownedMonster = ownedMonster;
+		this.playerId = team.getPlayerId();
 		this.position = position;
 	}
 

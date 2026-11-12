@@ -20,6 +20,9 @@ public class Species {
 	@Column(nullable = false, unique = true)
 	private String name;
 
+	@Column(name = "species_version", nullable = false)
+	private String speciesVersion;
+
 	@Column(nullable = false)
 	private String description;
 
@@ -34,6 +37,12 @@ public class Species {
 
 	@Column(nullable = false)
 	private int empathy;
+
+	@Column(nullable = false)
+	private String habitat;
+
+	@Column(nullable = false)
+	private String trait;
 
 	@Enumerated(EnumType.STRING)
 	private Rarity rarity;
@@ -51,6 +60,8 @@ public class Species {
 	public String getName() {
 		return name;
 	}
+
+	public String getSpeciesVersion() { return speciesVersion; }
 
 	public String getDescription() {
 		return description;
@@ -71,6 +82,10 @@ public class Species {
 	public int getEmpathy() {
 		return empathy;
 	}
+
+	public String getHabitat() { return habitat; }
+
+	public String getTrait() { return trait; }
 
 	public Rarity getRarity() {
 		return rarity;

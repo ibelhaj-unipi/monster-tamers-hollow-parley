@@ -1,0 +1,20 @@
+# Collection Service integration requests
+
+These requests are prerequisites for enabling the currently disabled owner-specific and internal-effect routes. The Collection Service branch contains no changes to Player, Encounter, Gateway, or CI files.
+
+## Player Service owner — IHEB
+
+1. Confirm or publish the trusted mapping operation that resolves validated JWT `(iss, sub)` to canonical `playerId`. The current Collection Service does not assume a `player_id` token claim. Include the internal caller audience, `azp`/`sub`, scope, HTTPS certificate identity, response schema and 404/503 behavior. This unblocks `GET /api/v1/collection/me` and `GET|PUT /api/v1/teams/me` without trusting caller-supplied player IDs.
+2. For the Player-owned consumer contract at commit `358ee40`, publish the authenticated onboarding source lookup consumed by `PUT /internal/v1/players/{playerId}/starter-grant`: method/path, caller identity, audience/scope, and immutable player/grant/rules/policy/Charter prerequisite fields. Collection will implement the consumer contract only after the source contract is available; do not call the current generic grant route (it has been removed).
+
+## Encounter Service owner — KUMAR
+
+Publish the Collection recipient JWT contract for `POST /internal/v1/team-snapshots`, `PUT /internal/v1/encounter-captures/{encounterId}`, and `GET /internal/v1/encounter-captures/{encounterId}`: exact Encounter `azp` and `sub`, Collection public and internal audiences, per-operation scopes, required `exp`/`iat` policy, verified TLS identity, and immutable request/receipt schemas. Capture commands must bind player, encounter, contiguous `resultSeq`, result digest, rules/policy versions, outcome, tier and species. Collection will keep these routes denied until the contract is agreed and source/result binding can be verified.
+
+## Gateway/Vue owner — ASAD
+
+Add Gateway forwarding for the documented authenticated `GET /api/v1/species`, `GET /api/v1/species/{speciesId}`, and `GET /api/v1/species/{speciesId}/image` routes. Configure certificate verification/pinning for `collection-service`'s self-signed certificate and preserve the shared `{code,message,retryable,correlationId}` error body. Do not route the disabled collection/team or internal-effect paths yet.
+
+## CI/repository maintainer
+
+Add the Collection Maven unit/controller and Testcontainers suites, SpotBugs, dependency analysis, and built-image vulnerability checks to CI. This request belongs in workflow files, which are outside the Collection Service change scope.

@@ -10,7 +10,6 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
-import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -65,9 +64,6 @@ class CollectionRepositoryConstraintTests {
 	private TeamMemberRepository teamMemberRepository;
 
 	@Autowired
-	private EntityManager entityManager;
-
-	@Autowired
 	private TransactionTemplate transactions;
 
 	@DynamicPropertySource
@@ -98,6 +94,9 @@ class CollectionRepositoryConstraintTests {
 		assertThat(species).allSatisfy(item -> {
 			assertThat(item.getDescription()).isNotBlank();
 			assertThat(item.getImageReference()).startsWith("catalogue/");
+			assertThat(item.getSpeciesVersion()).isEqualTo("v1.0");
+			assertThat(item.getHabitat()).isNotBlank();
+			assertThat(item.getTrait()).isNotBlank();
 			assertThat(item.getRarity()).isNotNull();
 			assertThat(item.getCreatedAt()).isNotNull();
 		});
@@ -114,34 +113,42 @@ class CollectionRepositoryConstraintTests {
 
 	@Test
 	void rejectsOwnedMonsterWhoseSpeciesDoesNotExist() {
-		assertThatThrownBy(() -> transactions.execute(status -> {
-			Species missing = entityManager.getReference(Species.class, UUID.randomUUID());
-			return ownedMonsterRepository.saveAndFlush(owned(UUID.randomUUID(), missing, null));
-		})).isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> insertOwnedWithUnknownSpecies(UUID.randomUUID(), UUID.randomUUID()))
+				.isInstanceOf(SQLException.class);
 	}
 
 	@Test
-	void rejectsNegativeBond() {
+	void acceptsBondBoundsAndRejectsValuesOutsideOneToFive() {
+		saveOwned(new OwnedMonster(UUID.randomUUID(), UUID.randomUUID(), mossgrum(), null, 1,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null));
+		saveOwned(new OwnedMonster(UUID.randomUUID(), UUID.randomUUID(), quillwick(), null, 5,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null));
+		assertThatThrownBy(() -> saveOwned(new OwnedMonster(
+				UUID.randomUUID(), UUID.randomUUID(), mossgrum(), null, 0,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null)))
+				.isInstanceOf(DataIntegrityViolationException.class);
 		assertThatThrownBy(() -> saveOwned(new OwnedMonster(
 				UUID.randomUUID(), UUID.randomUUID(), mossgrum(), null, -1,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> saveOwned(new OwnedMonster(
+				UUID.randomUUID(), UUID.randomUUID(), mossgrum(), null, 6,
 				OffsetDateTime.now(), ObtainedSource.STARTER, null)))
 				.isInstanceOf(DataIntegrityViolationException.class);
 	}
 
 	@Test
-	void rejectsDuplicateSourceReferenceForTheSamePlayerAndAllowsNullsAndOtherPlayers() {
+	void rejectsDuplicatePlayerSpeciesOwnershipButAllowsAnotherPlayersUnlock() {
 		UUID playerId = UUID.randomUUID();
 		UUID otherPlayerId = UUID.randomUUID();
 		saveOwned(owned(playerId, mossgrum(), "reward-1"));
-		saveOwned(owned(playerId, quillwick(), null));
-		saveOwned(owned(playerId, glimmoth(), null));
-		saveOwned(owned(otherPlayerId, mossgrum(), "reward-1"));
+		saveOwned(owned(otherPlayerId, mossgrum(), "different-source"));
 
-		assertThatThrownBy(() -> saveOwned(owned(playerId, dunekit(), "reward-1")))
+		assertThatThrownBy(() -> saveOwned(owned(playerId, mossgrum(), "different-source")))
 				.isInstanceOf(DataIntegrityViolationException.class);
 		assertThat(ownedMonsterRepository.findAll())
 				.filteredOn(monster -> playerId.equals(monster.getPlayerId()) || otherPlayerId.equals(monster.getPlayerId()))
-				.hasSize(4);
+				.hasSize(2);
 	}
 
 	@Test
@@ -152,19 +159,20 @@ class CollectionRepositoryConstraintTests {
 				OffsetDateTime.now(), OffsetDateTime.now()));
 		saveMember(new TeamMember(team, first, 1));
 
-		assertThatThrownBy(() -> saveMember(new TeamMember(team, first, 2)))
-				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> insertDuplicateTeamMember(team, first, 2)).isInstanceOf(SQLException.class);
 		assertThatThrownBy(() -> saveMember(new TeamMember(team, second, 1)))
 				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> saveMember(new TeamMember(team, second, 4)))
+				.isInstanceOf(DataIntegrityViolationException.class);
 
-		assertThatThrownBy(() -> transactions.execute(status -> {
-			Team missingTeam = entityManager.getReference(Team.class, UUID.randomUUID());
-			return teamMemberRepository.saveAndFlush(new TeamMember(missingTeam, second, 2));
-		})).isInstanceOf(DataIntegrityViolationException.class);
-		assertThatThrownBy(() -> transactions.execute(status -> {
-			OwnedMonster missingMonster = entityManager.getReference(OwnedMonster.class, UUID.randomUUID());
-			return teamMemberRepository.saveAndFlush(new TeamMember(team, missingMonster, 2));
-		})).isInstanceOf(DataIntegrityViolationException.class);
+		OwnedMonster foreignOwner = saveOwned(owned(UUID.randomUUID(), dunekit(), null));
+		assertThatThrownBy(() -> saveMember(new TeamMember(team, foreignOwner, 2)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+
+		assertThatThrownBy(() -> insertTeamMember(UUID.randomUUID(), second.getId(), team.getPlayerId(), 2))
+				.isInstanceOf(SQLException.class);
+		assertThatThrownBy(() -> insertTeamMember(team.getId(), UUID.randomUUID(), team.getPlayerId(), 2))
+				.isInstanceOf(SQLException.class);
 	}
 
 	private Species mossgrum() {
@@ -205,14 +213,45 @@ class CollectionRepositoryConstraintTests {
 				POSTGRES.getJdbcUrl(), MIGRATION_USER, MIGRATION_PASSWORD);
 				PreparedStatement statement = connection.prepareStatement("""
 						INSERT INTO collection_service.species
-						    (id, name, description, image_reference, force, cunning, empathy, rarity)
-						VALUES (?, ?, 'Constraint probe', 'catalogue/probe.png', ?, ?, ?, 'COMMON')
+						    (id, name, description, image_reference, force, cunning, empathy, rarity, habitat, trait)
+						VALUES (?, ?, 'Constraint probe', 'catalogue/probe.svg', ?, ?, ?, 'COMMON', 'MARSH', 'PACK')
 						""")) {
 			statement.setObject(1, UUID.randomUUID());
 			statement.setString(2, name);
 			statement.setInt(3, force);
 			statement.setInt(4, cunning);
 			statement.setInt(5, empathy);
+			statement.executeUpdate();
+		}
+	}
+
+	private void insertOwnedWithUnknownSpecies(UUID playerId, UUID speciesId) throws SQLException {
+		try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME_USER, RUNTIME_PASSWORD);
+				PreparedStatement statement = connection.prepareStatement("""
+						INSERT INTO collection_service.owned_monster (id, player_id, species_id, bond, obtained_source)
+						VALUES (?, ?, ?, 1, 'STARTER')
+						""")) {
+			statement.setObject(1, UUID.randomUUID());
+			statement.setObject(2, playerId);
+			statement.setObject(3, speciesId);
+			statement.executeUpdate();
+		}
+	}
+
+	private void insertDuplicateTeamMember(Team team, OwnedMonster monster, int position) throws SQLException {
+		insertTeamMember(team.getId(), monster.getId(), team.getPlayerId(), position);
+	}
+
+	private void insertTeamMember(UUID teamId, UUID ownedMonsterId, UUID playerId, int position) throws SQLException {
+		try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME_USER, RUNTIME_PASSWORD);
+				PreparedStatement statement = connection.prepareStatement("""
+						INSERT INTO collection_service.team_member (team_id, owned_monster_id, player_id, position)
+						VALUES (?, ?, ?, ?)
+						""")) {
+			statement.setObject(1, teamId);
+			statement.setObject(2, ownedMonsterId);
+			statement.setObject(3, playerId);
+			statement.setInt(4, position);
 			statement.executeUpdate();
 		}
 	}

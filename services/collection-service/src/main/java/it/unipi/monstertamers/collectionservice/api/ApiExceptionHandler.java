@@ -1,35 +1,53 @@
 package it.unipi.monstertamers.collectionservice.api;
 
-import java.net.URI;
-
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.servlet.NoHandlerFoundException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+	private final ApiErrorWriter errors;
+
+	public ApiExceptionHandler(ApiErrorWriter errors) { this.errors = errors; }
+
 	@ExceptionHandler(ResponseStatusException.class)
-	ProblemDetail responseStatus(ResponseStatusException exception, HttpServletRequest request) {
-		return problem(HttpStatus.valueOf(exception.getStatusCode().value()), exception.getReason(), request);
+	ResponseEntity<ApiError> responseStatus(ResponseStatusException exception, HttpServletRequest request) {
+		HttpStatus status = HttpStatus.valueOf(exception.getStatusCode().value());
+		String code = status == HttpStatus.NOT_FOUND ? "RESOURCE_NOT_FOUND" : status == HttpStatus.CONFLICT ? "KEY_CONFLICT" : "INVALID_REQUEST";
+		return response(request, status, code);
 	}
 
 	@ExceptionHandler({MethodArgumentNotValidException.class, HandlerMethodValidationException.class,
 			MethodArgumentTypeMismatchException.class, IllegalArgumentException.class,
-			jakarta.validation.ConstraintViolationException.class})
-	ProblemDetail invalidInput(Exception exception, HttpServletRequest request) {
-		return problem(HttpStatus.BAD_REQUEST, "Request input is invalid", request);
+			ConstraintViolationException.class, MissingServletRequestParameterException.class})
+	ResponseEntity<ApiError> invalidInput(Exception exception, HttpServletRequest request) {
+		return response(request, HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
 	}
 
-	private ProblemDetail problem(HttpStatus status, String detail, HttpServletRequest request) {
-		ProblemDetail result = ProblemDetail.forStatusAndDetail(status, detail == null ? status.getReasonPhrase() : detail);
-		result.setType(URI.create("about:blank"));
-		result.setInstance(URI.create(request.getRequestURI()));
-		return result;
+	@ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+	ResponseEntity<ApiError> notFound(Exception exception, HttpServletRequest request) {
+		return response(request, HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND");
+	}
+
+	private ResponseEntity<ApiError> response(HttpServletRequest request, HttpStatus status, String code) {
+		return ResponseEntity.status(status).body(errors.error(request, code, messageFor(code), false));
+	}
+
+	private static String messageFor(String code) {
+		return switch (code) {
+			case "RESOURCE_NOT_FOUND" -> "The requested resource was not found.";
+			case "KEY_CONFLICT" -> "The request conflicts with existing state.";
+			default -> "The request is invalid.";
+		};
 	}
 }

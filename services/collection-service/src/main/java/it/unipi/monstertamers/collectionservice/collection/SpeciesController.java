@@ -3,11 +3,10 @@ package it.unipi.monstertamers.collectionservice.collection;
 import java.nio.file.Path;
 import java.util.UUID;
 
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
-import org.springframework.data.domain.Page;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -21,23 +20,22 @@ import org.springframework.http.HttpStatus;
 @RequestMapping("/api/v1/species")
 public class SpeciesController {
 	private static final Path IMAGE_DIRECTORY = Path.of("static", "catalogue");
-	private final CollectionService service;
+	private final SpeciesCatalogueService service;
 
-	public SpeciesController(CollectionService service) { this.service = service; }
+	public SpeciesController(SpeciesCatalogueService service) { this.service = service; }
 
 	@GetMapping
-	public SpeciesPage list(@RequestParam(defaultValue = "0") @Min(0) int page,
-			@RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-		Page<CollectionDtos.SpeciesView> result = service.catalogue(page, size);
-		return new SpeciesPage(result.getContent(), result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages());
+	public SpeciesCatalogueService.SpeciesPage list(@RequestParam @Min(1) int limit,
+			@RequestParam(required = false) @Size(max = 64) String cursor) {
+		return service.list(limit, cursor);
 	}
 
 	@GetMapping("/{id}")
-	public CollectionDtos.SpeciesView details(@PathVariable UUID id) { return service.species(id); }
+	public SpeciesDtos.SpeciesView details(@PathVariable("id") UUID speciesId) { return service.get(speciesId); }
 
 	@GetMapping("/{id}/image")
-	public ResponseEntity<Resource> image(@PathVariable UUID id) {
-		String reference = service.speciesEntity(id).getImageReference();
+	public ResponseEntity<Resource> image(@PathVariable("id") UUID speciesId) {
+		String reference = service.getEntity(speciesId).getImageReference();
 		if (reference == null || !reference.matches("catalogue/[a-z0-9-]{1,80}\\.svg")) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Species image not found");
 		}
@@ -50,5 +48,4 @@ public class SpeciesController {
 				.header("X-Content-Type-Options", "nosniff").body(resource);
 	}
 
-	public record SpeciesPage(java.util.List<CollectionDtos.SpeciesView> items, int page, int size, long totalElements, int totalPages) { }
 }
