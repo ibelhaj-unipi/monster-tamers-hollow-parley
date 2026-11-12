@@ -80,7 +80,7 @@ Refresh writes credentials in place so Player's mounted token file remains valid
 
 ## Collection hand-off
 
-The authoritative consumer contract is [collection-starter-consumer.openapi.yaml](../../../docs/api/collection-starter-consumer.openapi.yaml). The detailed foundation review is [collection-readiness-2026-11-12.md](../../../docs/player-service/collection-readiness-2026-11-12.md).
+The concise [Collection handoff](../../../docs/player-service/collection-integration-handoff.md) includes the reproducible security failure and acceptance commands. The authoritative consumer contract is [collection-starter-consumer.openapi.yaml](../../../docs/api/collection-starter-consumer.openapi.yaml). The detailed foundation review is [collection-readiness-2026-11-12.md](../../../docs/player-service/collection-readiness-2026-11-12.md).
 
 | Requirement | Reviewed Collection foundation | Test coverage |
 | --- | --- | --- |
@@ -101,11 +101,11 @@ Player's source requires Collection's configured client/subject, Player public/i
 
 ## CI and merge readiness
 
-The new workflow has independent Collection component (including OpenAPI, SpotBugs and dependency scanning), controlled-provider recovery and real-provider acceptance jobs, without `continue-on-error`. If this checkout contains Collection, it tests that version; otherwise it explicitly tests the recorded foundation revision (or a workflow_dispatch revision). Each job records its selected source. Updating the pinned revision is required to evaluate a subsequent Collection head. These local workflow changes have not been published or run on GitHub.
+The workflow has independent Collection component (including OpenAPI, SpotBugs and dependency scanning), controlled-provider recovery, Compose foundation and real-provider acceptance jobs, without `continue-on-error`. If this checkout contains Collection, it tests that version; otherwise it explicitly tests the recorded foundation revision (or a workflow_dispatch revision). Collection jobs record their selected source. Compose foundation failures cannot prevent the real-provider job from running. Updating the pinned revision is required to evaluate a subsequent Collection head. Hosted results are recorded in the integration PR; local results alone do not establish GitHub Actions acceptance.
 
 Merge #9 before #12; refresh #12's base after #9 merges. Do not merge #11 alongside #12. A corrected Collection foundation can be reviewed independently. This test branch depends on #12. Real integration acceptance follows the Collection starter implementation, the agreed identity policy and certificate deployment; passing mock tests alone cannot authorize that milestone.
 
-## Local verification — 2026-11-12
+## Initial local verification — 2026-11-12 (before publication)
 
 - All eight open PR heads (#5–#9, #11–#13) and their reviews/Actions were rechecked. No heads changed; no duplicate GitHub review was submitted. #5 retains its unresolved identity gate, #6/#7/#8 retain approvals, and #13 retains REQUEST_CHANGES. Author PRs #9/#11/#12 were not self-approved. All reported hosted runs are green, but #13's run 43110692707 executes Player checks only.
 - Base: `d2b45da` over #12 `358ee40`, including unchanged #9 `2d214d8`; main remains `f1469a8`. Existing branches and the dirty compatibility scratch worktree were preserved.

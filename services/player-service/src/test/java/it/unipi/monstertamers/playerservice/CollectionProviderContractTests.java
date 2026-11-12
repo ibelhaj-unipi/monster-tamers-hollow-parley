@@ -64,7 +64,7 @@ class CollectionProviderContractTests {
         var receipt=it.unipi.monstertamers.playerservice.onboarding.OnboardingJson.mapper().readValue(first.body(),it.unipi.monstertamers.playerservice.onboarding.Onboarding.Receipt.class);
         it.unipi.monstertamers.playerservice.onboarding.Onboarding.verify(new it.unipi.monstertamers.playerservice.onboarding.Onboarding.Intent(human.id(),UUID.fromString(harness.jsonString(human.command(),"grantId")),
                 it.unipi.monstertamers.playerservice.onboarding.Onboarding.RULES,it.unipi.monstertamers.playerservice.onboarding.Onboarding.POLICY),receipt);
-        var again=harness.request(origin,"PUT",path,harness.serviceToken,human.command(),null);assertThat(again.statusCode()).isEqualTo(200);assertThat(again.body()).isEqualTo(first.body());
+        var again=harness.request(origin,"PUT",path,harness.serviceToken,human.command(),null);assertThat(again.statusCode()).isEqualTo(200);assertThat(harness.json(again)).isEqualTo(harness.json(first));
     }
     @Test void authenticatedCatalogueIncludesTheThreeApprovedStarters() throws Exception {
         String user=harness.token("catalogue-reader","hollow-parley-web",List.of("collection-service"),null);
@@ -81,7 +81,8 @@ class CollectionProviderContractTests {
         assertThat(species).hasSize(1);
         String body=it.unipi.monstertamers.playerservice.onboarding.OnboardingJson.mapper().writeValueAsString(Map.of("speciesId",species.getFirst(),"sourceReference","integration-unauthorized-"+UUID.randomUUID()));
         var result=harness.request(origin,"POST","/api/v1/internal/players/"+human.id()+"/monsters",user,body,null);
-        assertThat(result.statusCode()).as("An ordinary user must never grant to an arbitrary canonical player UUID").isIn(401,403);
+        assertThat(result.statusCode()).as("An ordinary user must never grant to an arbitrary canonical player UUID").isIn(401,403,404);
+        assertThat(harness.collectionAdmin.queryForObject("SELECT count(*) FROM collection_service.owned_monster WHERE player_id=?",Integer.class,human.id())).isZero();
     }
     @AfterAll void stop() throws Exception {
         if(provider!=null){provider.destroy();if(!provider.waitFor(10,TimeUnit.SECONDS))provider.destroyForcibly();}
