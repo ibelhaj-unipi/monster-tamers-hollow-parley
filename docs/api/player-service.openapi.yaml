@@ -2,23 +2,19 @@ openapi: 3.1.0
 info:
   title: Player Service API
   version: 1.0.0
-  description: >-
-    Player-Service-only contract for the currently implemented self-profile
-    provisioning, state read and immutable Charter selection endpoints. This endpoint is not exposed through the API Gateway;
-    this specification makes no Gateway or HTTPS/TLS claim. JWT issuer and
-    audience values are deployment configuration and are intentionally not
-    specified here. State responses implement only local Charter/Standing/Rank; onboarding and approved cross-service version/status fields remain future integration work.
+  description: Player profiles, local progression state and internal reward settlement.
+    Internal routes require authenticated Encounter service credentials over HTTPS
+    and are not Gateway routes.
 paths:
   /api/v1/players/me:
     post:
       operationId: provisionSelfProfile
       summary: Provision or retrieve the authenticated player's profile
-      description: >-
-        Requires a valid bearer JWT. The service derives player identity from
-        validated token claims. No request body is defined or used; supplied
+      description: Requires a valid bearer JWT. The service derives player identity
+        from validated token claims. No request body is defined or used; supplied
         JSON does not control player identity.
       security:
-        - bearerJwt: []
+      - bearerJwt: []
       responses:
         '201':
           description: The authenticated player's profile was provisioned or retrieved.
@@ -33,18 +29,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/PlayerProfileResponse'
         '401':
-          description: >-
-            The bearer token is missing, malformed, has the wrong issuer or
-            audience, is expired or not yet valid, has an invalid signature, or lacks a nonblank subject. Valid opaque subjects are not normalized.
+          description: The bearer token is missing, malformed, has the wrong issuer
+            or audience, is expired or not yet valid, has an invalid signature, or
+            lacks a nonblank subject. Valid opaque subjects are not normalized.
   /api/v1/players/me/state:
     get:
       operationId: readSelfState
       summary: Read committed Player state without provisioning or granting rewards
       security:
-        - bearerJwt: []
+      - bearerJwt: []
       responses:
         '200':
-          description: Current state; Standing is a canonical decimal string and Rank is derived.
+          description: Current state; Standing is a canonical decimal string and Rank
+            is derived.
           content:
             application/json:
               schema:
@@ -58,7 +55,7 @@ paths:
       operationId: selectSelfCharter
       summary: Select one Charter once; exact replays preserve the selection
       security:
-        - bearerJwt: []
+      - bearerJwt: []
       requestBody:
         required: true
         content:
@@ -66,11 +63,15 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [charter]
+              required:
+              - charter
               properties:
                 charter:
                   type: string
-                  enum: [DROVER, WAYFINDER, MEDIATOR]
+                  enum:
+                  - DROVER
+                  - WAYFINDER
+                  - MEDIATOR
       responses:
         '201':
           description: First selection persisted atomically.
@@ -97,41 +98,326 @@ paths:
           description: The authenticated profile has not been provisioned.
         '409':
           description: CHARTER_ALREADY_SELECTED; a different immutable selection exists.
+  /internal/v1/encounter-standing/{encounterId}:
+    put:
+      parameters:
+      - name: encounterId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - internalServiceJwt: []
+      operationId: settleEncounterStanding
+      summary: Apply one ordered encounter reward
+      description: Requires both configured Player and internal audiences, the configured
+        Encounter client and subject, player:standing:write scope, and a signed player_id
+        matching the command. Player fetches the bound Collection receipt from its
+        configured HTTPS origin. Exact retries return the original receipt before
+        new dependency or policy checks; changed payloads conflict. No arbitrary Standing
+        amount is accepted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingCommand'
+      responses:
+        '201':
+          description: Standing and receipt committed atomically.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingReceipt'
+        '200':
+          description: Exact replay of the original receipt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingReceipt'
+        '400':
+          description: Invalid command or unknown fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardError'
+        '401':
+          description: Missing or invalid bearer token.
+        '403':
+          description: Wrong service identity, scope, audience, transport or player
+            binding. Authentication-layer denials may have an empty body.
+        '404':
+          description: Player or owner-bound receipt not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardError'
+        '409':
+          description: Conflicting reward, policy mismatch or sequence gap; inspect
+            code and retryable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardError'
+        '422':
+          description: Player profile or progression state is not ready for settlement.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardError'
+        '503':
+          description: Collection receipt or approved configuration is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardError'
+    get:
+      parameters:
+      - name: encounterId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      security:
+      - internalServiceJwt: []
+      operationId: readEncounterStandingReceipt
+      summary: Read an immutable settlement receipt
+      description: Requires the configured Encounter identity, both audiences, player:standing:read
+        scope and a signed player_id matching the receipt owner.
+      responses:
+        '200':
+          description: The original settlement receipt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingReceipt'
+        '400':
+          description: Invalid command or unknown fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardError'
+        '401':
+          description: Missing or invalid bearer token.
+        '403':
+          description: Wrong service identity, scope, audience, transport or player
+            binding. Authentication-layer denials may have an empty body.
+        '404':
+          description: Player or owner-bound receipt not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardError'
 components:
   securitySchemes:
     bearerJwt:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: Valid signature, issuer, audience and subject are required. exp and
+        iat must be valid timestamps with exp after iat. Expiration, future issuance
+        and optional nbf use a 30-second clock tolerance.
+    internalServiceJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Encounter service JWT with configured azp/subject, both Player/internal
+        audiences, operation scope and signed player_id. Valid exp and iat are required,
+        with exp after iat and a 30-second tolerance for expiration, future issuance and
+        optional nbf. HTTPS is required.
   schemas:
     PlayerProfileResponse:
       type: object
       required:
-        - playerId
-        - displayName
+      - playerId
+      - displayName
       properties:
         playerId:
           type: string
           format: uuid
         displayName:
           type:
-            - string
-            - 'null'
+          - string
+          - 'null'
     PlayerState:
       type: object
-      required: [playerId, charter, standing, rank]
+      required:
+      - playerId
+      - charter
+      - standing
+      - rank
       properties:
         playerId:
           type: string
           format: uuid
         charter:
-          type: [string, 'null']
-          enum: [DROVER, WAYFINDER, MEDIATOR, null]
+          type:
+          - string
+          - 'null'
+          enum:
+          - DROVER
+          - WAYFINDER
+          - MEDIATOR
+          - null
         standing:
           type: string
-          pattern: '^(0|[1-9][0-9]*)$'
-          description: Nondecreasing integer; initialized to zero. No mutation route in this milestone.
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Nondecreasing exact integer; updated only by authenticated
+            internal settlement.
         rank:
           type: integer
-          enum: [1, 2, 3]
+          enum:
+          - 1
+          - 2
+          - 3
           description: Rank 1 below 30 Standing, Rank 2 from 30, Rank 3 from 120.
+    StandingCommand:
+      type: object
+      additionalProperties: false
+      required:
+      - playerId
+      - encounterId
+      - resultSeq
+      - resultDigest
+      - rulesVersion
+      - policyDigest
+      - outcome
+      - tier
+      - speciesId
+      - collectionReceiptId
+      - collectionReceiptDigest
+      properties:
+        playerId:
+          type: string
+          format: uuid
+        encounterId:
+          type: string
+          format: uuid
+        resultSeq:
+          type: string
+          pattern: ^[1-9][0-9]*$
+        resultDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        rulesVersion:
+          type: string
+          minLength: 1
+        policyDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        outcome:
+          type: string
+          enum:
+          - ACCORD
+          - FLAWLESS_ACCORD
+          - TRUCE
+          - REBUFF
+        tier:
+          type: integer
+          minimum: 1
+          maximum: 3
+        speciesId:
+          type: string
+          format: uuid
+        collectionReceiptId:
+          type: string
+          format: uuid
+        collectionReceiptDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          description: Lowercase SHA-256 of the canonical Collection receipt array defined in docs/player-service/reward-settlement.md, including its fixed cross-language vector.
+    StandingReceipt:
+      type: object
+      additionalProperties: false
+      required:
+      - receiptId
+      - playerId
+      - encounterId
+      - resultSeq
+      - resultDigest
+      - collectionReceiptId
+      - collectionReceiptDigest
+      - entitlementId
+      - baseStanding
+      - bonusStanding
+      - totalStanding
+      - standingBefore
+      - standingAfter
+      - rankAfter
+      - progressionVersion
+      - committedAt
+      properties:
+        receiptId:
+          type: string
+          format: uuid
+        playerId:
+          type: string
+          format: uuid
+        encounterId:
+          type: string
+          format: uuid
+        resultSeq:
+          type: string
+          pattern: ^[1-9][0-9]*$
+        resultDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        collectionReceiptId:
+          type: string
+          format: uuid
+        collectionReceiptDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        entitlementId:
+          type: string
+          format: uuid
+        baseStanding:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+        bonusStanding:
+          type: string
+          enum:
+          - '0'
+          - '5'
+        totalStanding:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+        standingBefore:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+        standingAfter:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+        rankAfter:
+          type: integer
+          enum:
+          - 1
+          - 2
+          - 3
+        progressionVersion:
+          type: string
+          format: uuid
+        committedAt:
+          type: string
+          format: date-time
+    RewardError:
+      type: object
+      required:
+      - code
+      - message
+      - retryable
+      - correlationId
+      properties:
+        code:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        retryable:
+          type: boolean
+        correlationId:
+          type: string
+          format: uuid
