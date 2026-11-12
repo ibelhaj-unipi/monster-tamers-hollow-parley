@@ -1,0 +1,161 @@
+name: Player and Collection integration
+on:
+  pull_request:
+    paths:
+      - 'services/player-service/**'
+      - 'services/collection-service/**'
+      - 'tests/integration/player-collection/**'
+      - 'docs/api/collection-starter-consumer.openapi.yaml'
+      - '.github/workflows/player-collection-integration.yml'
+  workflow_dispatch:
+    inputs:
+      collection_ref:
+        description: Collection revision to test when absent from this checkout
+        default: '3191c5b1d5a4ed1f8bcad273e4e63d414687d576'
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COLLECTION_REF: ${{ inputs.collection_ref || '3191c5b1d5a4ed1f8bcad273e4e63d414687d576' }}
+
+jobs:
+  collection-components:
+    name: Collection component acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: hashFiles('services/collection-service/pom.xml') == ''
+        with:
+          ref: ${{ env.COLLECTION_REF }}
+          path: collection-source
+          persist-credentials: false
+      - name: Select and record Collection source
+        run: |
+          if test -f services/collection-service/pom.xml; then source=.; else source=collection-source; fi
+          echo "COLLECTION_MODULE=$source/services/collection-service" >> "$GITHUB_ENV"
+          git -C "$source" rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with: {distribution: temurin, java-version: '21'}
+      - name: Collection tests and PostgreSQL migrations
+        working-directory: ${{ env.COLLECTION_MODULE }}
+        run: sh ./mvnw -B clean verify
+      - name: Collection SpotBugs
+        if: always() && env.COLLECTION_MODULE != ''
+        working-directory: ${{ env.COLLECTION_MODULE }}
+        run: sh ./mvnw -B compile spotbugs:check
+      - name: Validate Collection OpenAPI
+        if: always() && env.COLLECTION_MODULE != ''
+        run: |
+          python3 -m venv "$RUNNER_TEMP/collection-contracts"
+          "$RUNNER_TEMP/collection-contracts/bin/pip" install openapi-spec-validator==0.9.0
+          "$RUNNER_TEMP/collection-contracts/bin/python" - <<'PYTHON'
+          import os
+          import yaml
+          from openapi_spec_validator import validate
+          with open(os.path.join(os.environ['COLLECTION_MODULE'], '../../docs/openapi/collection-service.yaml')) as source:
+              validate(yaml.safe_load(source))
+          PYTHON
+      - name: Scan Collection dependencies
+        if: always() && env.COLLECTION_MODULE != ''
+        uses: aquasecurity/trivy-action@76071ef0d7ec797419534a183b498b4d6366cf37
+        with:
+          version: v0.76.2
+          cache: false
+          scan-type: fs
+          scan-ref: ${{ env.COLLECTION_MODULE }}
+          scanners: vuln
+          format: json
+          output: collection-trivy.json
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: collection-components
+          path: |
+            **/collection-service/target/surefire-reports/**
+            **/collection-service/target/spotbugsXml.xml
+            collection-trivy.json
+          retention-days: 7
+
+  mock-recovery:
+    name: Player recovery against controlled Collection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with: {distribution: temurin, java-version: '21'}
+      - name: Player regression and SpotBugs
+        working-directory: services/player-service
+        run: ./mvnw -B clean verify spotbugs:check
+      - name: Durable mock integration over verified HTTPS
+        working-directory: services/player-service
+        run: ./mvnw -B -Dtest=PlayerCollectionIntegrationTests -Dplayer.collection.integration=true -Dsurefire.reportNameSuffix=integration test
+      - name: Validate isolated Compose configuration
+        run: |
+          python3 tests/integration/player-collection/prepare.py
+          docker compose --env-file tests/integration/player-collection/.local/compose.env -f tests/integration/player-collection/compose.yaml config -q
+          python3 -m unittest discover -s tests/integration/player-collection -p test_configuration.py -v
+          cmp .github/workflows/player-collection-integration.yml docs/workflows/player-collection-integration.yml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: player-controlled-integration
+          path: services/player-service/target/surefire-reports/*.xml
+          retention-days: 7
+
+  real-provider-contract:
+    name: Real Collection security and starter contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: hashFiles('services/collection-service/pom.xml') == ''
+        with:
+          ref: ${{ env.COLLECTION_REF }}
+          path: collection-source
+          persist-credentials: false
+      - name: Select and record Collection source
+        run: |
+          if test -f services/collection-service/pom.xml; then source=.; else source=collection-source; fi
+          echo "COLLECTION_MODULE=$source/services/collection-service" >> "$GITHUB_ENV"
+          git -C "$source" rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with: {distribution: temurin, java-version: '21'}
+      - name: Package unchanged provider for contract tests (component acceptance is a separate required job)
+        working-directory: ${{ env.COLLECTION_MODULE }}
+        run: sh ./mvnw -B -DskipTests package
+      - name: Verify Compose database and identity foundation
+        run: |
+          fixture=tests/integration/player-collection
+          mkdir -p "$fixture/.local/collection-source/services/collection-service/db"
+          cp "$COLLECTION_MODULE/db/collection-init.sql" "$fixture/.local/collection-source/services/collection-service/db/collection-init.sql"
+          python3 "$fixture/prepare.py"
+          docker compose --env-file "$fixture/.local/compose.env" -f "$fixture/compose.yaml" up -d --wait identity player-db collection-db
+          python3 "$fixture/verify_foundation.py"
+      - name: Remove disposable Compose foundation
+        if: always() && hashFiles('tests/integration/player-collection/.local/compose.env') != ''
+        run: docker compose --env-file tests/integration/player-collection/.local/compose.env -f tests/integration/player-collection/compose.yaml down -v
+      - name: Verify real provider, without converting missing endpoints into skipped tests
+        run: |
+          provider_jar=$(realpath "$COLLECTION_MODULE/target/collection-service-0.0.1-SNAPSHOT.jar")
+          cd services/player-service
+          ./mvnw -B -Dtest=CollectionProviderContractTests -Dcollection.provider.contract=true \
+            -Dcollection.provider.jar="$provider_jar" -Dsurefire.reportNameSuffix=provider test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: real-provider-contract
+          path: services/player-service/target/surefire-reports/*.xml
+          retention-days: 7
