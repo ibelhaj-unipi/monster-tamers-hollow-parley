@@ -57,7 +57,16 @@ jobs:
           from openapi_spec_validator import validate
           for path in ("docs/api/player-service.openapi.yaml", "docs/api/collection-starter-consumer.openapi.yaml"):
               with open(path, encoding="utf-8") as source:
-                  validate(yaml.safe_load(source))
+                  document = yaml.safe_load(source)
+                  validate(document)
+              schemes = document.get("components", {}).get("securitySchemes", {})
+              requirements = list(document.get("security", []))
+              for item in document.get("paths", {}).values():
+                  for method, operation in item.items():
+                      if method in {"get", "put", "post", "delete", "options", "head", "patch", "trace"}:
+                          requirements.extend(operation.get("security", []))
+              for requirement in requirements:
+                  assert set(requirement) <= set(schemes), f"Undefined security scheme in {path}: {requirement}"
               print(f"Validated {path}")
           PY
 

@@ -18,13 +18,16 @@ The onboarding ID is also the internal grant ID. Same or different HTTP keys
 reuse that one durable intent; changed rules conflict. Poll the existing state
 GET for completion. Neither state GET nor profile provisioning grants monsters.
 
-JWT signatures, issuer and public audience use the existing decoder. All tokens
-now require `exp` and `iat`, nonblank `sub`, valid `nbf` when present, and a
-30-second skew. New onboarding routes also enforce client identity and HTTPS.
+JWT signatures, issuer and public audience use the existing decoder. The shared
+`RequiredJwtTimestampValidator` requires valid `exp` and `iat`, validates optional
+`nbf`, and enforces a 30-second tolerance. The authentication converter also
+requires nonblank `sub`. Onboarding routes enforce client identity and HTTPS.
 Profile/Charter/state routes retain PR #9's public-token restrictions. Reward
 routes retain its Encounter identity, operation scope, internal audience and
-mandatory signed `player_id` checks. The onboarding PR is stacked on #9;
-the reward branch itself is unchanged.
+mandatory signed `player_id` checks. Timestamp validation runs once before route
+authorization for both services. Reward settlement is merged into main; this
+branch preserves its migrations V1–V3 and keeps onboarding in its separate
+Flyway history.
 
 ## Collection consumer contract
 
@@ -137,3 +140,19 @@ and the existing registration and reward suites. It verifies pending outage,
 authenticated source lookup, successful receipt completion and restart replay
 while Collection is unavailable. Database tests cover concurrent starts,
 claims/completion, expired leases, lost local completion and runtime privileges.
+
+## Main reconciliation verified 2026-11-12
+
+Main's reward merge `5e9ced3` is an additive parent of this branch. Both APIs use
+the shared timestamp validator; Collection source reads also have signed-JWT
+regressions for missing/malformed claims, out-of-tolerance tokens and permitted
+clock skew. The restored `internalServiceJwt` scheme is checked by CI's
+security-scheme reference validation as well as OpenAPI 3.1 validation.
+
+Local `clean verify spotbugs:check` passed: 107 tests, zero failures/errors,
+three opt-in skips and zero SpotBugs findings. All three opt-in HTTPS/PostgreSQL
+suites passed together, including reward Postman settlement and onboarding
+outage/restart replay. Five Python checks and Compose validation passed.
+Migrations V1–V3 and reward operations/receipt schemas are unchanged; both
+installation orders remain covered. These results use controlled Collection
+providers and do not establish readiness of PR #13.

@@ -132,6 +132,36 @@ class PlayerOnboardingControllerTests {
                 .andExpect(jsonPath("$.grantId").value(GRANT.toString())).andExpect(jsonPath("$.charterSelected").value(true));
         verify(repository).source(PLAYER);verifyNoInteractions(collection);
     }
+    @Test void collectionSourceRequiresCentralizedTimestampValidation() throws Exception {
+        for(String missing:List.of("exp","iat")) {
+            var claims=new HashMap<>(serviceClaims());claims.put(missing,null);
+            mvc.perform(get(INTERNAL).secure(true).header("Authorization",token(claims))).andExpect(status().isUnauthorized());
+        }
+        for(Map<String,Object> invalid:List.of(
+                Map.<String,Object>of("iat",Date.from(Instant.now().minusSeconds(120)),"exp",Date.from(Instant.now().minusSeconds(45))),
+                Map.<String,Object>of("iat",Date.from(Instant.now().plusSeconds(120))),
+                Map.<String,Object>of("nbf",Date.from(Instant.now().plusSeconds(45))))) {
+            var claims=new HashMap<>(serviceClaims());claims.putAll(invalid);
+            mvc.perform(get(INTERNAL).secure(true).header("Authorization",token(claims))).andExpect(status().isUnauthorized());
+        }
+        for(String name:List.of("exp","iat","nbf")) {
+            var claims=new HashMap<>(serviceClaims());claims.put("iss",ISSUER);
+            claims.put("iat",Instant.now().minusSeconds(1).getEpochSecond());
+            claims.put("exp",Instant.now().plusSeconds(300).getEpochSecond());claims.put(name,"invalid");
+            var jwt=new JWSObject(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY.getKeyID()).build(),new Payload(claims));
+            jwt.sign(new RSASSASigner(KEY));
+            mvc.perform(get(INTERNAL).secure(true).header("Authorization","Bearer "+jwt.serialize())).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(players,repository,collection);
+    }
+    @Test void collectionSourceAcceptsExpirationWithinClockTolerance() throws Exception {
+        var claims=new HashMap<>(serviceClaims());
+        claims.put("iat",Date.from(Instant.now().minusSeconds(120)));
+        claims.put("exp",Date.from(Instant.now().minusSeconds(20)));
+        mvc.perform(get(INTERNAL).secure(true).header("Authorization",token(claims)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.grantId").value(GRANT.toString()));
+        verify(repository).source(PLAYER);verifyNoInteractions(players,collection);
+    }
     @Test void wrongClientSubjectScopeAndUserCannotReadInternal() throws Exception {
         for(Map<String,Object> change:List.of(Map.<String,Object>of("azp","encounter-service"),Map.<String,Object>of("sub","other-account"),Map.<String,Object>of("scope","player:standing:read"),Map.<String,Object>of("aud",List.of("player-test")))) {
             var claims=new HashMap<>(serviceClaims());claims.putAll(change);
