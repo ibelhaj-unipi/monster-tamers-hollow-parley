@@ -8,8 +8,14 @@
   "variable": [
     { "key": "collection_base_url", "value": "https://localhost:8443" },
     { "key": "collection_jwt", "value": "" },
+    { "key": "player_service_jwt", "value": "" },
     { "key": "species_id", "value": "10000000-0000-4000-8000-000000000001" },
-    { "key": "unknown_species_id", "value": "10000000-0000-4000-8000-000000000099" }
+    { "key": "unknown_species_id", "value": "10000000-0000-4000-8000-000000000099" },
+    { "key": "monster_id", "value": "" },
+    { "key": "other_player_monster_id", "value": "" },
+    { "key": "player_id", "value": "" },
+    { "key": "grant_id", "value": "" },
+    { "key": "starter_policy_digest", "value": "74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586" }
   ],
   "item": [
     {
@@ -84,6 +90,56 @@
           "name": "Unknown image species ID",
           "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{collection_jwt}}", "type": "string" }] }, "method": "GET", "url": "{{collection_base_url}}/api/v1/species/{{unknown_species_id}}/image" },
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns not found', () => pm.response.to.have.status(404));", "pm.test('error code is stable', () => pm.expect(pm.response.json().code).to.eql('RESOURCE_NOT_FOUND'));" ] } }]
+        }
+      ]
+    },
+    {
+      "name": "Personal collection",
+      "item": [
+        {
+          "name": "Valid own collection",
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{collection_jwt}}", "type": "string" }] }, "method": "GET", "url": "{{collection_base_url}}/api/v1/collection" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns own collection', () => pm.response.to.have.status(200));", "pm.test('contains embedded species', () => { const body = pm.response.json(); pm.expect(body.items).to.be.an('array'); if (body.items.length) pm.expect(body.items[0]).to.have.property('species'); });"] } }]
+        },
+        {
+          "name": "Unauthenticated collection request",
+          "request": { "method": "GET", "url": "{{collection_base_url}}/api/v1/collection" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('requires authentication', () => pm.response.to.have.status(401));", "pm.test('uses shared error shape', () => pm.expect(pm.response.json()).to.have.all.keys('code', 'message', 'retryable', 'correlationId')); "] } }]
+        },
+        {
+          "name": "Valid owned monster details",
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{collection_jwt}}", "type": "string" }] }, "method": "GET", "url": "{{collection_base_url}}/api/v1/collection/{{monster_id}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns owned monster', () => pm.response.to.have.status(200));", "pm.test('bond is server controlled', () => pm.expect(pm.response.json().bond).to.be.within(1, 5));"] } }]
+        },
+        {
+          "name": "Another player's monster is hidden",
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{collection_jwt}}", "type": "string" }] }, "method": "GET", "url": "{{collection_base_url}}/api/v1/collection/{{other_player_monster_id}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('hides foreign monster as not found', () => pm.response.to.have.status(404));", "pm.test('uses standard not found error', () => pm.expect(pm.response.json().code).to.eql('RESOURCE_NOT_FOUND')); "] } }]
+        },
+        {
+          "name": "Valid nickname update",
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{collection_jwt}}", "type": "string" }] }, "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"nickname\":\"Riverlight\"}" }, "url": "{{collection_base_url}}/api/v1/collection/{{monster_id}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('updates nickname', () => pm.response.to.have.status(200));", "pm.test('bond remains server controlled', () => pm.expect(pm.response.json().bond).to.be.within(1, 5));"] } }]
+        },
+        {
+          "name": "Bond cannot be edited",
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{collection_jwt}}", "type": "string" }] }, "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"nickname\":\"Riverlight\",\"bond\":5}" }, "url": "{{collection_base_url}}/api/v1/collection/{{monster_id}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('rejects extra bond field', () => pm.response.to.have.status(400));", "pm.test('uses standard invalid request error', () => pm.expect(pm.response.json().code).to.eql('INVALID_REQUEST')); "] } }]
+        }
+      ]
+    },
+    {
+      "name": "Starter grant (Player internal only)",
+      "item": [
+        {
+          "name": "Valid idempotent starter grant",
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{player_service_jwt}}", "type": "string" }] }, "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"grantId\":\"{{grant_id}}\",\"rulesVersion\":\"v1.0\",\"starterPolicyDigest\":\"{{starter_policy_digest}}\"}" }, "url": "{{collection_base_url}}/internal/v1/players/{{player_id}}/starter-grant" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('creates or replays original receipt', () => pm.expect([200, 201]).to.include(pm.response.code));", "pm.test('receipt has fixed starters', () => pm.expect(pm.response.json().starters.map(item => item.species)).to.eql(['Mossgrum', 'Quillwick', 'Glimmoth']));"] } }]
+        },
+        {
+          "name": "Invalid starter grant request",
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{player_service_jwt}}", "type": "string" }] }, "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"grantId\":\"bad-id\",\"rulesVersion\":\"v1.0\",\"starterPolicyDigest\":\"{{starter_policy_digest}}\",\"species\":\"Cheater\"}" }, "url": "{{collection_base_url}}/internal/v1/players/{{player_id}}/starter-grant" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('rejects extra or malformed grant input', () => pm.response.to.have.status(400));", "pm.test('uses standard invalid request error', () => pm.expect(pm.response.json().code).to.eql('INVALID_REQUEST')); "] } }]
         }
       ]
     }

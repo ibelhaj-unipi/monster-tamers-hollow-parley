@@ -9,6 +9,9 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -31,6 +35,11 @@ import it.unipi.monstertamers.collectionservice.persistence.Team;
 import it.unipi.monstertamers.collectionservice.persistence.TeamMember;
 import it.unipi.monstertamers.collectionservice.persistence.TeamMemberRepository;
 import it.unipi.monstertamers.collectionservice.persistence.TeamRepository;
+import it.unipi.monstertamers.collectionservice.collection.OnboardingSource;
+import it.unipi.monstertamers.collectionservice.collection.OnboardingSourceClient;
+import it.unipi.monstertamers.collectionservice.collection.StarterGrantDtos;
+import it.unipi.monstertamers.collectionservice.collection.StarterGrantService;
+import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptRepository;
 
 @SpringBootTest
 @Testcontainers
@@ -65,6 +74,15 @@ class CollectionRepositoryConstraintTests {
 
 	@Autowired
 	private TransactionTemplate transactions;
+
+	@Autowired
+	private StarterGrantService starterGrantService;
+
+	@Autowired
+	private StarterGrantReceiptRepository starterGrantReceiptRepository;
+
+	@MockitoBean
+	private OnboardingSourceClient onboardingSourceClient;
 
 	@DynamicPropertySource
 	static void configureRuntime(DynamicPropertyRegistry registry) {
@@ -138,6 +156,27 @@ class CollectionRepositoryConstraintTests {
 	}
 
 	@Test
+	void runtimeCanUpdateNicknameButCannotUpdateBond() {
+		OwnedMonster monster = saveOwned(owned(UUID.randomUUID(), mossgrum(), null));
+		transactions.executeWithoutResult(status -> {
+			OwnedMonster managed = ownedMonsterRepository.findById(monster.getId()).orElseThrow();
+			managed.changeNickname("Riverlight");
+			ownedMonsterRepository.flush();
+		});
+		assertThat(ownedMonsterRepository.findById(monster.getId()).orElseThrow().getNickname()).isEqualTo("Riverlight");
+		assertThat(ownedMonsterRepository.findById(monster.getId()).orElseThrow().getBond()).isEqualTo(1);
+		try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME_USER, RUNTIME_PASSWORD);
+				PreparedStatement statement = connection.prepareStatement(
+						"UPDATE collection_service.owned_monster SET bond = 5 WHERE id = ?")) {
+			statement.setObject(1, monster.getId());
+			assertThatThrownBy(statement::executeUpdate).isInstanceOf(SQLException.class);
+		}
+		catch (SQLException exception) {
+			throw new AssertionError(exception);
+		}
+	}
+
+	@Test
 	void rejectsDuplicatePlayerSpeciesOwnershipButAllowsAnotherPlayersUnlock() {
 		UUID playerId = UUID.randomUUID();
 		UUID otherPlayerId = UUID.randomUUID();
@@ -149,6 +188,30 @@ class CollectionRepositoryConstraintTests {
 		assertThat(ownedMonsterRepository.findAll())
 				.filteredOn(monster -> playerId.equals(monster.getPlayerId()) || otherPlayerId.equals(monster.getPlayerId()))
 				.hasSize(2);
+	}
+
+	@Test
+	void starterGrantIsIdempotentUnderConcurrentCalls() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		UUID grantId = UUID.randomUUID();
+		StarterGrantDtos.StarterRequest request = new StarterGrantDtos.StarterRequest(grantId, "v1.0",
+				"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586");
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenReturn(new OnboardingSource(playerId, grantId,
+				"v1.0", request.starterPolicyDigest(), true, true));
+
+		var gate = new CountDownLatch(1);
+		try (var executor = Executors.newFixedThreadPool(2)) {
+			var first = executor.submit(() -> { gate.await(); return starterGrantService.grant(playerId, request); });
+			var second = executor.submit(() -> { gate.await(); return starterGrantService.grant(playerId, request); });
+			gate.countDown();
+			var firstResult = first.get(20, TimeUnit.SECONDS);
+			var secondResult = second.get(20, TimeUnit.SECONDS);
+			assertThat(firstResult.receipt().receiptId()).isEqualTo(secondResult.receipt().receiptId());
+			assertThat(java.util.List.of(firstResult.created(), secondResult.created())).containsExactlyInAnyOrder(true, false);
+		}
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isPresent()
+				.get().extracting(receipt -> receipt.getGrantId()).isEqualTo(grantId);
 	}
 
 	@Test

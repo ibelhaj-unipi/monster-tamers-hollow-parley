@@ -8,6 +8,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
@@ -19,6 +20,7 @@ import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.authorization.AuthorizationDecision;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -36,7 +38,11 @@ public class SecurityConfiguration {
 	}
 
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, ApiErrorWriter errors) throws Exception {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, ApiErrorWriter errors,
+			@Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String publicAudience,
+			@Value("${collection.security.internal-audience:}") String internalAudience,
+			@Value("${collection.security.starter-caller-azp:}") String expectedAzp,
+			@Value("${collection.security.starter-caller-sub:}") String expectedSubject) throws Exception {
 		var authenticationConverter = new JwtAuthenticationConverter();
 		AuthenticationEntryPoint apiAuthenticationEntryPoint = (request, response, exception) -> errors.write(request,
 				response, org.springframework.http.HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication required.");
@@ -45,6 +51,24 @@ public class SecurityConfiguration {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(authorize -> authorize
 						.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+						.requestMatchers(HttpMethod.PUT, "/internal/v1/players/*/starter-grant")
+						.access((authentication, context) -> {
+							var authenticated = authentication.get();
+							if (!(authenticated instanceof JwtAuthenticationToken jwtAuthentication)) {
+								return new AuthorizationDecision(false);
+							}
+							Jwt token = jwtAuthentication.getToken();
+							var audiences = token.getAudience();
+							boolean allowed = context.getRequest().isSecure()
+									&& !internalAudience.isBlank()
+									&& audiences != null && audiences.contains(publicAudience)
+									&& audiences.contains(internalAudience)
+									&& expectedAzp.equals(token.getClaimAsString("azp"))
+									&& expectedSubject.equals(token.getSubject())
+									&& jwtAuthentication.getAuthorities().stream()
+										.anyMatch(authority -> authority.getAuthority().equals("SCOPE_collection:starter-grant:write"));
+							return new AuthorizationDecision(allowed);
+						})
 						.requestMatchers("/internal/**", "/api/v1/internal/**").denyAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(exceptions -> exceptions
@@ -74,7 +98,7 @@ public class SecurityConfiguration {
 	}
 
 	public static OAuth2TokenValidator<Jwt> tokenValidator(String issuer, String audience, Clock clock) {
-		OAuth2TokenValidator<Jwt> audienceValidator = token -> token.getAudience().contains(audience)
+		OAuth2TokenValidator<Jwt> audienceValidator = token -> token.getAudience() != null && token.getAudience().contains(audience)
 				? OAuth2TokenValidatorResult.success()
 				: failure("Required audience is missing");
 		return new DelegatingOAuth2TokenValidator<>(new JwtIssuerValidator(issuer),
