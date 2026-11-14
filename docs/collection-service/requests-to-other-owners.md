@@ -21,6 +21,8 @@ Add the Collection Maven unit/controller and Testcontainers suites, SpotBugs, de
 
 Update `tests/component/player-service/test_compose_configuration.py` to allow the separately owned Collection services in the repository Compose model. Its current exact-set assertion expects only `player-postgres`, `player-migrator`, and `player-service`, so it rejects a valid Compose model once interpolation succeeds. Keep the Player-specific assertions scoped to the Player services. This test file is outside the Collection Service change scope.
 
+Investigate the Player Maven bootstrap failure in GitHub Actions: `services/player-service/.mvn/wrapper/maven-wrapper.properties` points at the Maven 3.10.0 ZIP on Maven Central, and the reported `wget: Failed to fetch` output does not include the HTTP status or connection cause. Capture the download response/status in CI and, if Central is unavailable to the runner, switch the Player-owned wrapper to the Apache Maven distribution URL with its published checksum. The wrapper and workflow are outside the Collection Service change scope.
+
 ## Repository configuration owner
 
 Add the Collection environment variable placeholders and TLS certificate/key paths to `.env.example`, following the existing Player placeholder convention. The Collection Compose entries now have clearly marked local placeholders so `docker compose --env-file .env.example config --format json` can inspect the shared model without Collection settings; replace them with local environment values and certificate paths before starting Collection. `.env.example` is outside the Collection Service change scope.
