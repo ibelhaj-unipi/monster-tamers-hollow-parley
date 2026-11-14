@@ -1,0 +1,161 @@
+openapi: 3.1.0
+info:
+  title: Monster Tamers Collection Service API
+  version: 1.0.0
+  description: >-
+    Implemented authenticated catalogue routes only. Collection and team player
+    routes remain disabled until Player issuer/subject identity mapping is
+    agreed. Internal grant and snapshot effects are disabled until their
+    source-bound service authorization contracts are implemented.
+servers:
+  - url: https://collection-service:8443
+paths:
+  /api/v1/health:
+    get:
+      operationId: health
+      summary: Read service health
+      responses:
+        '200':
+          description: Service is responding.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: UP }
+  /api/v1/species:
+    get:
+      operationId: listSpecies
+      summary: List species in speciesId order
+      security:
+        - bearerJwt: []
+      parameters:
+        - name: limit
+          in: query
+          required: true
+          description: Maximum is controlled by COLLECTION_CATALOGUE_MAX_LIMIT (default 100; configured maximum 500).
+          schema: { type: integer, minimum: 1, maximum: 500 }
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque URL-safe cursor returned by the prior page.
+          schema: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: One cursor page of catalogue entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Species' }
+                  nextCursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /api/v1/species/{speciesId}:
+    get:
+      operationId: getSpecies
+      summary: Read species details
+      security:
+        - bearerJwt: []
+      parameters:
+        - $ref: '#/components/parameters/SpeciesId'
+      responses:
+        '200':
+          description: Species definition.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Species' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/species/{speciesId}/image:
+    get:
+      operationId: getSpeciesImage
+      summary: Read a species placeholder image
+      security:
+        - bearerJwt: []
+      parameters:
+        - $ref: '#/components/parameters/SpeciesId'
+      responses:
+        '200':
+          description: Generated SVG placeholder; cached for one day.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: 'max-age=86400, public' }
+            X-Content-Type-Options:
+              schema: { type: string, const: nosniff }
+          content:
+            image/svg+xml:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  securitySchemes:
+    bearerJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    SpeciesId:
+      name: speciesId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    InvalidRequest:
+      description: Malformed UUID, cursor, or limit.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Unauthenticated:
+      description: Missing or invalid bearer token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    NotFound:
+      description: Species or image is not available.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+  schemas:
+    Species:
+      type: object
+      additionalProperties: false
+      required: [speciesId, speciesVersion, name, imageUrl, baseAttributes, habitat, trait, rarity]
+      properties:
+        speciesId: { type: string, format: uuid }
+        speciesVersion: { type: string, minLength: 1 }
+        name: { type: string }
+        imageUrl: { type: string, format: uri-reference }
+        baseAttributes:
+          type: object
+          additionalProperties: false
+          required: [force, cunning, empathy]
+          properties:
+            force: { type: integer, minimum: 0, maximum: 10 }
+            cunning: { type: integer, minimum: 0, maximum: 10 }
+            empathy: { type: integer, minimum: 0, maximum: 10 }
+        habitat: { type: string, enum: [MARSH, CANOPY, CAVERN, DUNES, CLIFF] }
+        trait:
+          type: object
+          additionalProperties: false
+          required: [kind, axis]
+          properties:
+            kind: { type: string, enum: [STEADFAST, MIRROR, SWAY, PACK, KEYSTONE] }
+            axis: { type: [string, 'null'], enum: [FORCE, CUNNING, EMPATHY, null] }
+        rarity: { type: string, enum: [COMMON, UNCOMMON, RARE] }
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable, correlationId]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        correlationId: { type: string, minLength: 1 }

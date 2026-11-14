@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: collection-service
+  datasource:
+    url: ${COLLECTION_DB_URL:jdbc:postgresql://localhost:5432/collection_db}
+    username: ${COLLECTION_DB_RUNTIME_USER}
+    password: ${COLLECTION_DB_RUNTIME_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+  flyway:
+    enabled: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${COLLECTION_OIDC_ISSUER}
+          jwk-set-uri: ${COLLECTION_OIDC_JWK_SET_URI}
+          audiences: ${COLLECTION_OIDC_AUDIENCE}
+
+collection:
+  catalogue:
+    max-limit: ${COLLECTION_CATALOGUE_MAX_LIMIT:100}
+
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    certificate: ${COLLECTION_TLS_CERTIFICATE:/run/secrets/collection-tls-cert}
+    certificate-private-key: ${COLLECTION_TLS_PRIVATE_KEY:/run/secrets/collection-tls-key}
