@@ -18,3 +18,9 @@ Add Gateway forwarding for the documented authenticated `GET /api/v1/species`, `
 ## CI/repository maintainer
 
 Add the Collection Maven unit/controller and Testcontainers suites, SpotBugs, dependency analysis, and built-image vulnerability checks to CI. This request belongs in workflow files, which are outside the Collection Service change scope.
+
+Update `tests/component/player-service/test_compose_configuration.py` to allow the separately owned Collection services in the repository Compose model. Its current exact-set assertion expects only `player-postgres`, `player-migrator`, and `player-service`, so it rejects a valid Compose model once interpolation succeeds. Keep the Player-specific assertions scoped to the Player services. This test file is outside the Collection Service change scope.
+
+## Repository configuration owner
+
+Add the Collection environment variable placeholders and TLS certificate/key paths to `.env.example`, following the existing Player placeholder convention. The Collection Compose entries now have clearly marked local placeholders so `docker compose --env-file .env.example config --format json` can inspect the shared model without Collection settings; replace them with local environment values and certificate paths before starting Collection. `.env.example` is outside the Collection Service change scope.

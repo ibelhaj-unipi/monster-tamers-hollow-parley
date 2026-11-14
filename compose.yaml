@@ -81,13 +81,13 @@ services:
   collection-db:
     image: postgres:16.10-alpine3.22@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
     environment:
-      POSTGRES_DB: ${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME in .env}
-      POSTGRES_USER: ${COLLECTION_DB_ADMIN_USER:?Set COLLECTION_DB_ADMIN_USER in .env}
-      POSTGRES_PASSWORD: ${COLLECTION_DB_ADMIN_PASSWORD:?Set COLLECTION_DB_ADMIN_PASSWORD in .env}
-      COLLECTION_DB_MIGRATION_USER: ${COLLECTION_DB_MIGRATION_USER:?Set COLLECTION_DB_MIGRATION_USER in .env}
-      COLLECTION_DB_MIGRATION_PASSWORD: ${COLLECTION_DB_MIGRATION_PASSWORD:?Set COLLECTION_DB_MIGRATION_PASSWORD in .env}
-      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER in .env}
-      COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:?Set COLLECTION_DB_RUNTIME_PASSWORD in .env}
+      POSTGRES_DB: ${COLLECTION_DB_NAME:-collection_db}
+      POSTGRES_USER: ${COLLECTION_DB_ADMIN_USER:-replace_with_local_collection_bootstrap_user}
+      POSTGRES_PASSWORD: ${COLLECTION_DB_ADMIN_PASSWORD:-replace_with_local_collection_bootstrap_password}
+      COLLECTION_DB_MIGRATION_USER: ${COLLECTION_DB_MIGRATION_USER:-replace_with_local_collection_migration_user}
+      COLLECTION_DB_MIGRATION_PASSWORD: ${COLLECTION_DB_MIGRATION_PASSWORD:-replace_with_local_collection_migration_password}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:-replace_with_local_collection_runtime_user}
+      COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:-replace_with_local_collection_runtime_password}
     volumes:
       - collection-postgres-data:/var/lib/postgresql/data
       - ./services/collection-service/db/collection-init.sql:/docker-entrypoint-initdb.d/10-collection-roles.sql:ro
@@ -108,12 +108,12 @@ services:
       context: ./services/collection-service
       dockerfile: Dockerfile
     environment:
-      COLLECTION_DB_URL: jdbc:postgresql://collection-db:5432/${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME in .env}
-      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER in .env}
-      COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:?Set COLLECTION_DB_RUNTIME_PASSWORD in .env}
-      COLLECTION_OIDC_ISSUER: ${COLLECTION_OIDC_ISSUER:?Set COLLECTION_OIDC_ISSUER in .env}
-      COLLECTION_OIDC_JWK_SET_URI: ${COLLECTION_OIDC_JWK_SET_URI:?Set COLLECTION_OIDC_JWK_SET_URI in .env}
-      COLLECTION_OIDC_AUDIENCE: ${COLLECTION_OIDC_AUDIENCE:?Set COLLECTION_OIDC_AUDIENCE in .env}
+      COLLECTION_DB_URL: jdbc:postgresql://collection-db:5432/${COLLECTION_DB_NAME:-collection_db}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:-replace_with_local_collection_runtime_user}
+      COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:-replace_with_local_collection_runtime_password}
+      COLLECTION_OIDC_ISSUER: ${COLLECTION_OIDC_ISSUER:-https://replace-with-identity-provider/issuer}
+      COLLECTION_OIDC_JWK_SET_URI: ${COLLECTION_OIDC_JWK_SET_URI:-https://replace-with-identity-provider/jwks}
+      COLLECTION_OIDC_AUDIENCE: ${COLLECTION_OIDC_AUDIENCE:-replace_with_collection_service_audience}
       COLLECTION_CATALOGUE_MAX_LIMIT: ${COLLECTION_CATALOGUE_MAX_LIMIT:-100}
       COLLECTION_TLS_CERTIFICATE: /run/secrets/collection-tls-cert
       COLLECTION_TLS_PRIVATE_KEY: /run/secrets/collection-tls-key
@@ -146,10 +146,10 @@ services:
       - /app/collection-service.jar
       - org.springframework.boot.loader.launch.PropertiesLauncher
     environment:
-      COLLECTION_DB_URL: jdbc:postgresql://collection-db:5432/${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME in .env}
-      COLLECTION_DB_MIGRATION_USER: ${COLLECTION_DB_MIGRATION_USER:?Set COLLECTION_DB_MIGRATION_USER in .env}
-      COLLECTION_DB_MIGRATION_PASSWORD: ${COLLECTION_DB_MIGRATION_PASSWORD:?Set COLLECTION_DB_MIGRATION_PASSWORD in .env}
-      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER in .env}
+      COLLECTION_DB_URL: jdbc:postgresql://collection-db:5432/${COLLECTION_DB_NAME:-collection_db}
+      COLLECTION_DB_MIGRATION_USER: ${COLLECTION_DB_MIGRATION_USER:-replace_with_local_collection_migration_user}
+      COLLECTION_DB_MIGRATION_PASSWORD: ${COLLECTION_DB_MIGRATION_PASSWORD:-replace_with_local_collection_migration_password}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:-replace_with_local_collection_runtime_user}
     depends_on:
       collection-db:
         condition: service_healthy
@@ -169,6 +169,6 @@ volumes:
 
 secrets:
   collection-tls-cert:
-    file: ${COLLECTION_TLS_CERT_FILE:?Set COLLECTION_TLS_CERT_FILE in .env}
+    file: ${COLLECTION_TLS_CERT_FILE:-./.secrets/collection-tls-cert.pem}
   collection-tls-key:
-    file: ${COLLECTION_TLS_KEY_FILE:?Set COLLECTION_TLS_KEY_FILE in .env}
+    file: ${COLLECTION_TLS_KEY_FILE:-./.secrets/collection-tls-key.pem}
