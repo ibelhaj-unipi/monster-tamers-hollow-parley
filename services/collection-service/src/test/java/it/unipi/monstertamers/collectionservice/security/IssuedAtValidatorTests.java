@@ -13,27 +13,42 @@ import org.springframework.security.oauth2.jwt.Jwt;
 
 class IssuedAtValidatorTests {
 	private static final Instant NOW = Instant.parse("2026-11-12T10:00:00Z");
-	private static final OAuth2TokenValidator<Jwt> VALIDATOR = SecurityConfiguration.issuedAtValidator(
-			Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofSeconds(60));
+	private static final Duration CLOCK_SKEW = Duration.ofSeconds(30);
+	private static final OAuth2TokenValidator<Jwt> VALIDATOR = SecurityConfiguration.timestampValidator(
+			Clock.fixed(NOW, ZoneOffset.UTC), CLOCK_SKEW);
 
 	@Test
 	void requiresIssuedAtAndExpirationClaims() {
-		assertThat(VALIDATOR.validate(jwt(null, NOW.plusSeconds(300))).hasErrors()).isTrue();
-		assertThat(VALIDATOR.validate(jwt(NOW, null)).hasErrors()).isTrue();
+		assertThat(VALIDATOR.validate(jwt(null, NOW.plusSeconds(300), null)).hasErrors()).isTrue();
+		assertThat(VALIDATOR.validate(jwt(NOW, null, null)).hasErrors()).isTrue();
 	}
 
 	@Test
 	void rejectsFutureIssuedAt() {
-		assertThat(VALIDATOR.validate(jwt(NOW.plusSeconds(61), NOW.plusSeconds(300))).hasErrors()).isTrue();
+		assertThat(VALIDATOR.validate(jwt(NOW.plusSeconds(31), NOW.plusSeconds(300), null)).hasErrors()).isTrue();
 	}
 
 	@Test
-	void acceptsAWellFormedIssuedAtAndExpirationPair() {
-		assertThat(VALIDATOR.validate(jwt(NOW, NOW.plusSeconds(300))).hasErrors()).isFalse();
+	void rejectsExpiredTokensBeyondThirtySecondTolerance() {
+		assertThat(VALIDATOR.validate(jwt(NOW.minusSeconds(120), NOW.minusSeconds(31), null)).hasErrors()).isTrue();
 	}
 
-	private static Jwt jwt(Instant issuedAt, Instant expiresAt) {
+	@Test
+	void rejectsNotBeforeBeyondThirtySecondTolerance() {
+		assertThat(VALIDATOR.validate(jwt(NOW, NOW.plusSeconds(300), NOW.plusSeconds(31))).hasErrors()).isTrue();
+	}
+
+	@Test
+	void acceptsExactThirtySecondBoundariesForIssuedAtExpirationAndNotBefore() {
+		assertThat(VALIDATOR.validate(jwt(NOW.plusSeconds(30), NOW.plusSeconds(300), NOW.plusSeconds(30))).hasErrors())
+				.isFalse();
+		assertThat(VALIDATOR.validate(jwt(NOW.minusSeconds(300), NOW.minusSeconds(30), null)).hasErrors()).isFalse();
+		assertThat(VALIDATOR.validate(jwt(NOW.minusSeconds(300), NOW.plusSeconds(300), NOW.plusSeconds(30))).hasErrors())
+				.isFalse();
+	}
+
+	private static Jwt jwt(Instant issuedAt, Instant expiresAt, Instant notBefore) {
 		return Jwt.withTokenValue("test-token").header("alg", "RS256").subject("player")
-				.issuedAt(issuedAt).expiresAt(expiresAt).build();
+				.issuedAt(issuedAt).expiresAt(expiresAt).notBefore(notBefore).build();
 	}
 }

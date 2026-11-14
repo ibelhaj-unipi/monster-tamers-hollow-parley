@@ -16,6 +16,9 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -49,6 +52,14 @@ class CollectionMigrationCommandIntegrationTests {
 			.withCopyFileToContainer(
 					MountableFile.forHostPath(initScript()),
 					"/docker-entrypoint-initdb.d/10-collection-roles.sql");
+
+	@BeforeEach
+	void resetCollectionSchema() throws SQLException {
+		try (Connection connection = adminConnection(); Statement statement = connection.createStatement()) {
+			statement.execute("DROP SCHEMA IF EXISTS collection_service CASCADE");
+			statement.execute("CREATE SCHEMA collection_service AUTHORIZATION " + MIGRATION_USER);
+		}
+	}
 
 	@Test
 	void migrationIsRepeatableAndRuntimeCannotChangeTheSchema() throws Exception {
@@ -94,6 +105,57 @@ class CollectionMigrationCommandIntegrationTests {
 		assertRuntimeStatementDenied("CREATE TABLE collection_service.runtime_created (id INTEGER)");
 		assertRuntimeStatementDenied("CREATE SCHEMA unrelated_schema");
 		assertRuntimeStatementDenied("CREATE TEMP TABLE runtime_temporary (id INTEGER)");
+	}
+
+	@Test
+	void upgradesPopulatedVersionTwoWithoutTemporaryTablePrivilege() throws Exception {
+		Flyway.configure()
+				.dataSource(POSTGRES.getJdbcUrl(), MIGRATION_USER, MIGRATION_PASSWORD)
+				.locations("classpath:db/migration")
+				.defaultSchema("collection_service")
+				.schemas("collection_service")
+				.placeholders(Map.of("runtime-role", RUNTIME_USER))
+				.target(MigrationVersion.fromVersion("2"))
+				.load()
+				.migrate();
+
+		UUID playerId = UUID.randomUUID();
+		UUID foreignPlayerId = UUID.randomUUID();
+		UUID teamId = UUID.randomUUID();
+		UUID firstInstance = UUID.fromString("20000000-0000-4000-8000-000000000001");
+		UUID duplicateInstance = UUID.fromString("20000000-0000-4000-8000-000000000002");
+		UUID foreignInstance = UUID.fromString("20000000-0000-4000-8000-000000000003");
+		UUID fourthSlotInstance = UUID.fromString("20000000-0000-4000-8000-000000000004");
+		UUID mossgrum = UUID.fromString("10000000-0000-4000-8000-000000000001");
+		UUID quillwick = UUID.fromString("10000000-0000-4000-8000-000000000002");
+		UUID glimmoth = UUID.fromString("10000000-0000-4000-8000-000000000003");
+		try (Connection connection = adminConnection(); Statement statement = connection.createStatement()) {
+			statement.execute("INSERT INTO collection_service.owned_monster (id, player_id, species_id, bond, obtained_source, source_reference, obtained_at) VALUES "
+					+ "('" + firstInstance + "', '" + playerId + "', '" + mossgrum + "', 0, 'STARTER', 'source-a', '2026-01-01T00:00:00Z'), "
+					+ "('" + duplicateInstance + "', '" + playerId + "', '" + mossgrum + "', 4, 'REWARD', 'source-b', '2026-01-02T00:00:00Z'), "
+					+ "('" + foreignInstance + "', '" + foreignPlayerId + "', '" + quillwick + "', 3, 'REWARD', 'source-c', '2026-01-02T00:00:00Z'), "
+					+ "('" + fourthSlotInstance + "', '" + playerId + "', '" + glimmoth + "', 2, 'REWARD', 'source-d', '2026-01-03T00:00:00Z')");
+			statement.execute("INSERT INTO collection_service.team (id, player_id, name) VALUES ('" + teamId + "', '" + playerId + "', 'upgrade team')");
+			statement.execute("INSERT INTO collection_service.team_member (team_id, owned_monster_id, position) VALUES "
+					+ "('" + teamId + "', '" + firstInstance + "', 1), "
+					+ "('" + teamId + "', '" + duplicateInstance + "', 2), "
+					+ "('" + teamId + "', '" + foreignInstance + "', 3), "
+					+ "('" + teamId + "', '" + fourthSlotInstance + "', 4)");
+		}
+
+		Map<String, String> migrationEnvironment = Map.of(
+				"COLLECTION_DB_URL", POSTGRES.getJdbcUrl(),
+				"COLLECTION_DB_MIGRATION_USER", MIGRATION_USER,
+				"COLLECTION_DB_MIGRATION_PASSWORD", MIGRATION_PASSWORD,
+				"COLLECTION_DB_RUNTIME_USER", RUNTIME_USER);
+		assertThat(CollectionMigrationCommand.run(migrationEnvironment, System.err)).isZero();
+		assertThat(CollectionMigrationCommand.run(migrationEnvironment, System.err)).isZero();
+		assertThat(queryLong("SELECT count(*) FROM collection_service.owned_monster WHERE player_id = '" + playerId + "' AND species_id = '" + mossgrum + "'")).isEqualTo(1L);
+		assertThat(queryLong("SELECT bond FROM collection_service.owned_monster WHERE id = '" + firstInstance + "'")).isEqualTo(4L);
+		assertThat(queryLong("SELECT count(*) FROM collection_service.team_member WHERE team_id = '" + teamId + "'")).isEqualTo(1L);
+		assertThat(queryLong("SELECT count(*) FROM collection_service.team_member WHERE team_id = '" + teamId + "' AND owned_monster_id = '" + firstInstance + "' AND position = 1")).isEqualTo(1L);
+		assertThat(queryLong("SELECT count(*) FROM collection_service.team WHERE id = '" + teamId + "' AND valid AND cardinality(validation_codes) = 0")).isEqualTo(1L);
+		assertThat(queryLong("SELECT count(*) FROM collection_service.owned_monster WHERE id = '" + fourthSlotInstance + "'")).isEqualTo(1L);
 	}
 
 	@Test

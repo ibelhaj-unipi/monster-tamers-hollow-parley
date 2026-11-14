@@ -28,34 +28,35 @@ ALTER TABLE collection_service.species
         'STEADFAST', 'MIRROR', 'SWAY_FORCE', 'SWAY_CUNNING', 'SWAY_EMPATHY', 'PACK', 'KEYSTONE'
     ));
 
--- Merge any pre-contract duplicate species rows without dropping a higher Bond.
-CREATE TEMPORARY TABLE collection_owned_merge ON COMMIT DROP AS
-SELECT id AS old_id,
-       first_value(id) OVER owner_order AS canonical_id,
-       max(bond) OVER (PARTITION BY player_id, species_id) AS max_bond,
-       row_number() OVER owner_order AS owner_rank
-FROM collection_service.owned_monster
-WINDOW owner_order AS (PARTITION BY player_id, species_id ORDER BY obtained_at, id);
-
--- Remove corrupt cross-player links and members beyond the approved three slots.
+-- Remove corrupt cross-player links before applying the ownership constraints.
 DELETE FROM collection_service.team_member tm
 USING collection_service.team t, collection_service.owned_monster om
 WHERE tm.team_id = t.id AND tm.owned_monster_id = om.id AND t.player_id <> om.player_id;
 
 -- If duplicate instances occupied one team, keep the earliest position for the species.
-WITH ranked AS (
+-- Recompute the canonical instance in each statement instead of requiring TEMP privilege.
+WITH owner_rows AS (
+    SELECT id AS old_id,
+           first_value(id) OVER (PARTITION BY player_id, species_id ORDER BY obtained_at, id) AS canonical_id
+    FROM collection_service.owned_monster
+), ranked AS (
     SELECT tm.ctid AS row_id,
            row_number() OVER (PARTITION BY tm.team_id, m.canonical_id ORDER BY tm.position, tm.ctid) AS species_rank
     FROM collection_service.team_member tm
-    JOIN collection_owned_merge m ON m.old_id = tm.owned_monster_id
+    JOIN owner_rows m ON m.old_id = tm.owned_monster_id
 )
 DELETE FROM collection_service.team_member tm
 USING ranked r
 WHERE tm.ctid = r.row_id AND r.species_rank > 1;
 
+WITH owner_rows AS (
+    SELECT id AS old_id,
+           first_value(id) OVER (PARTITION BY player_id, species_id ORDER BY obtained_at, id) AS canonical_id
+    FROM collection_service.owned_monster
+)
 UPDATE collection_service.team_member tm
 SET owned_monster_id = m.canonical_id
-FROM collection_owned_merge m
+FROM owner_rows m
 WHERE tm.owned_monster_id = m.old_id AND m.old_id <> m.canonical_id;
 
 DELETE FROM collection_service.team_member WHERE position > 3;
@@ -69,14 +70,24 @@ WITH ordered AS (
 UPDATE collection_service.team_member tm SET position = ordered.new_position
 FROM ordered WHERE tm.ctid = ordered.row_id;
 
+WITH owner_rows AS (
+    SELECT id,
+           first_value(id) OVER (PARTITION BY player_id, species_id ORDER BY obtained_at, id) AS canonical_id,
+           max(bond) OVER (PARTITION BY player_id, species_id) AS max_bond
+    FROM collection_service.owned_monster
+)
 UPDATE collection_service.owned_monster om
 SET bond = GREATEST(1, LEAST(5, m.max_bond))
-FROM collection_owned_merge m
+FROM owner_rows m
 WHERE om.id = m.canonical_id;
 
+WITH ranked AS (
+    SELECT id, row_number() OVER (PARTITION BY player_id, species_id ORDER BY obtained_at, id) AS owner_rank
+    FROM collection_service.owned_monster
+)
 DELETE FROM collection_service.owned_monster om
-USING collection_owned_merge m
-WHERE om.id = m.old_id AND m.old_id <> m.canonical_id;
+USING ranked r
+WHERE om.id = r.id AND r.owner_rank > 1;
 
 DROP INDEX collection_service.owned_monster_player_source_reference_unique;
 ALTER TABLE collection_service.owned_monster

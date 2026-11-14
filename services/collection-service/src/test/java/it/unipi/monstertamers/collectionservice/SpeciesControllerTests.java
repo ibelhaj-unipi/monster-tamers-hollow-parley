@@ -9,16 +9,36 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import com.nimbusds.jose.proc.SecurityContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -35,15 +55,21 @@ import it.unipi.monstertamers.collectionservice.security.SecurityConfiguration;
 		"spring.security.oauth2.resourceserver.jwt.jwk-set-uri=https://identity.example.test/jwks",
 		"spring.security.oauth2.resourceserver.jwt.audiences=collection-test"})
 @ImportAutoConfiguration(ServletWebSecurityAutoConfiguration.class)
-@Import({SecurityConfiguration.class, ApiExceptionHandler.class, ApiErrorWriter.class})
+@Import({SecurityConfiguration.class, ApiExceptionHandler.class, ApiErrorWriter.class, SpeciesControllerTests.TestJwtConfiguration.class})
 class SpeciesControllerTests {
 	private static final UUID ID = UUID.fromString("10000000-0000-4000-8000-000000000001");
+	private static final Instant AUTH_NOW = Instant.parse("2026-11-12T10:00:00Z");
+	private static final String TEST_ISSUER = "https://identity.example.test/realm";
+	private static final String TEST_AUDIENCE = "collection-test";
+	private static final RSAKey TEST_RSA_KEY = testRsaKey();
+	private static final RSAKey WRONG_RSA_KEY = testRsaKey();
 	private static final SpeciesDtos.SpeciesView VIEW = new SpeciesDtos.SpeciesView(ID, "v1.0", "Mossgrum",
 			"/api/v1/species/10000000-0000-4000-8000-000000000001/image",
 			new SpeciesDtos.BaseAttributes(6, 2, 4), "MARSH", new SpeciesDtos.TraitView("STEADFAST", null), "COMMON");
 
 	@Autowired MockMvc mockMvc;
 	@MockitoBean SpeciesCatalogueService service;
+	@Autowired JwtEncoder jwtEncoder;
 
 	@Test
 	void listsSpeciesUsingTheLimitCursorContract() throws Exception {
@@ -122,6 +148,61 @@ class SpeciesControllerTests {
 	}
 
 	@Test
+	void malformedBearerTokenUsesTheSharedAuthenticationErrorBody() throws Exception {
+		mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization", "Bearer malformed"))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+				.andExpect(jsonPath("$.message").isNotEmpty()).andExpect(jsonPath("$.retryable").value(false))
+				.andExpect(jsonPath("$.correlationId").isNotEmpty());
+	}
+
+	@Test
+	void invalidSignatureWrongIssuerAndWrongAudienceUseTheSharedAuthenticationErrorBody() throws Exception {
+		String badSignature = encodeToken(WRONG_RSA_KEY, TEST_ISSUER, TEST_AUDIENCE,
+				AUTH_NOW.minusSeconds(30), AUTH_NOW.plusSeconds(300), null);
+		String wrongIssuer = encodeToken(TEST_RSA_KEY, "https://attacker.example.test/realm", TEST_AUDIENCE,
+				AUTH_NOW.minusSeconds(30), AUTH_NOW.plusSeconds(300), null);
+		String wrongAudience = encodeToken(TEST_RSA_KEY, TEST_ISSUER, "another-service",
+				AUTH_NOW.minusSeconds(30), AUTH_NOW.plusSeconds(300), null);
+		for (String token : List.of(badSignature, wrongIssuer, wrongAudience)) {
+			mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization", "Bearer " + token))
+					.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+					.andExpect(jsonPath("$.message").isNotEmpty()).andExpect(jsonPath("$.retryable").value(false))
+					.andExpect(jsonPath("$.correlationId").isNotEmpty());
+		}
+	}
+
+	@Test
+	void rejectsSignedExpiredAndFutureIssuedTokensOutsideThirtySecondTolerance() throws Exception {
+		mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization",
+					"Bearer " + signedToken(AUTH_NOW.minusSeconds(120), AUTH_NOW.minusSeconds(31), null)))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+		mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization",
+					"Bearer " + signedToken(AUTH_NOW.plusSeconds(31), AUTH_NOW.plusSeconds(300), null)))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+	}
+
+	@Test
+	void signedTimestampValuesExactlyAtThirtySecondBoundariesPassTheFilterChain() throws Exception {
+		when(service.list(1, null)).thenReturn(new SpeciesCatalogueService.SpeciesPage(List.of(), null));
+		mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization",
+					"Bearer " + signedToken(AUTH_NOW.minusSeconds(300), AUTH_NOW.minusSeconds(30), null)))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization",
+					"Bearer " + signedToken(AUTH_NOW.plusSeconds(30), AUTH_NOW.plusSeconds(300), null)))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization",
+					"Bearer " + signedToken(AUTH_NOW.minusSeconds(300), AUTH_NOW.plusSeconds(300), AUTH_NOW.plusSeconds(30))))
+				.andExpect(status().isOk());
+	}
+
+	@Test
+	void rejectsSignedNotBeforeAfterThirtySecondTolerance() throws Exception {
+		mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization",
+					"Bearer " + signedToken(AUTH_NOW.minusSeconds(300), AUTH_NOW.plusSeconds(300), AUTH_NOW.plusSeconds(31))))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+	}
+
+	@Test
 	void deniesFormerEffectRoutesToUsersAndServiceTokensUntilContractIsEnabled() throws Exception {
 		mockMvc.perform(post("/api/v1/internal/players/" + UUID.randomUUID() + "/monsters").with(jwt()))
 				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
@@ -138,5 +219,49 @@ class SpeciesControllerTests {
 		mockMvc.perform(get("/api/v1/teams/me").with(jwt().jwt(token -> token.claim("player_id", UUID.randomUUID().toString()))))
 				.andExpect(status().isNotFound());
 		verifyNoInteractions(service);
+	}
+
+	private String signedToken(Instant issuedAt, Instant expiresAt, Instant notBefore) {
+		return encodeToken(TEST_RSA_KEY, TEST_ISSUER, TEST_AUDIENCE, issuedAt, expiresAt, notBefore);
+	}
+
+	private String encodeToken(RSAKey key, String issuer, String audience, Instant issuedAt, Instant expiresAt,
+			Instant notBefore) {
+		JwtClaimsSet.Builder claims = JwtClaimsSet.builder().issuer(issuer).subject("player-123")
+				.audience(List.of(audience)).issuedAt(issuedAt).expiresAt(expiresAt);
+		if (notBefore != null) claims.notBefore(notBefore);
+		JwtEncoder encoder = key == TEST_RSA_KEY ? jwtEncoder
+				: new NimbusJwtEncoder(new ImmutableJWKSet<SecurityContext>(new JWKSet(key)));
+		return encoder.encode(JwtEncoderParameters.from(
+				JwsHeader.with(SignatureAlgorithm.RS256).keyId(key.getKeyID()).build(), claims.build())).getTokenValue();
+	}
+
+	private static RSAKey testRsaKey() {
+		try {
+			return new RSAKeyGenerator(2048).keyID("collection-controller-test").generate();
+		}
+		catch (JOSEException exception) {
+			throw new ExceptionInInitializerError(exception);
+		}
+	}
+
+	@TestConfiguration
+	static class TestJwtConfiguration {
+		@Bean
+		@Primary
+		Clock testClock() { return Clock.fixed(AUTH_NOW, ZoneOffset.UTC); }
+
+		@Bean
+		@Primary
+		JwtDecoder testJwtDecoder(Clock testClock) throws JOSEException {
+			NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(TEST_RSA_KEY.toRSAPublicKey()).build();
+			decoder.setJwtValidator(SecurityConfiguration.tokenValidator(TEST_ISSUER, TEST_AUDIENCE, testClock));
+			return decoder;
+		}
+
+		@Bean
+		JwtEncoder testJwtEncoder() {
+			return new NimbusJwtEncoder(new ImmutableJWKSet<SecurityContext>(new JWKSet(TEST_RSA_KEY)));
+		}
 	}
 }
