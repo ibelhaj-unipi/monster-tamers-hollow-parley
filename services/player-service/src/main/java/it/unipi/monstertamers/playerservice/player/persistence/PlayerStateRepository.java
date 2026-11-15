@@ -15,11 +15,16 @@ public class PlayerStateRepository {
         jdbc.update("INSERT INTO player_service.player_state (player_id) VALUES (?) ON CONFLICT DO NOTHING", playerId);
     }
     public Optional<PlayerStateResponse> find(UUID playerId) {
-        return jdbc.query("SELECT charter, standing FROM player_service.player_state WHERE player_id = ?", (rs, row) -> {
+        return jdbc.query("""
+                SELECT s.charter,s.standing,
+                    CASE WHEN o.player_id IS NULL THEN 'NOT_STARTED' WHEN o.receipt IS NULL THEN 'PENDING' ELSE 'READY' END AS onboarding_status,
+                    coalesce(o.rules_version,'v1.0') AS rules_version
+                FROM player_service.player_state s LEFT JOIN player_service.starter_onboarding o USING(player_id) WHERE s.player_id = ?
+                """, (rs, row) -> {
             var standing = rs.getBigDecimal("standing").toBigIntegerExact();
             var charter = rs.getString("charter");
             return new PlayerStateResponse(playerId, charter == null ? null : Charter.valueOf(charter),
-                standing.toString(), PlayerStateResponse.rankFor(standing));
+                standing.toString(), PlayerStateResponse.rankFor(standing),rs.getString("onboarding_status"),rs.getString("rules_version"));
         }, playerId).stream().findFirst();
     }
     public boolean selectCharter(UUID playerId, Charter charter) {

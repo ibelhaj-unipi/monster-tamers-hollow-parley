@@ -47,6 +47,7 @@ class PlayerLiveComponentTests {
         Files.setPosixFilePermissions(temporary, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
         String password = UUID.randomUUID().toString();
         SSLContext oldContext = SSLContext.getDefault();
+        var oldSocketFactory = javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
         HttpsServer jwks = null;
         ConfigurableApplicationContext application = null;
         try (PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
@@ -75,6 +76,7 @@ class PlayerLiveComponentTests {
             SSLContext tls = SSLContext.getInstance("TLS");
             tls.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
             SSLContext.setDefault(tls);
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(tls.getSocketFactory());
             RSAKey signing = new RSAKeyGenerator(2048).keyID("fixture").generate();
             RSAKey wrong = new RSAKeyGenerator(2048).keyID("fixture").generate();
             byte[] publicKeys = new JWKSet(signing.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
@@ -131,6 +133,7 @@ class PlayerLiveComponentTests {
             if (application != null) { application.close(); }
             if (jwks != null) { jwks.stop(0); }
             SSLContext.setDefault(oldContext);
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(oldSocketFactory);
             try (var paths = Files.walk(temporary)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { Files.deleteIfExists(path); }
             }

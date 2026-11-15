@@ -53,6 +53,7 @@ class PlayerRewardLiveTests {
         var collectionRequests = new java.util.concurrent.atomic.AtomicInteger();
         buildFixtures(playerId, fixtures, values);
         SSLContext oldContext = SSLContext.getDefault();
+        var oldSocketFactory = javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
         HttpsServer jwks = null;
         ConfigurableApplicationContext application = null;
         try (PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
@@ -81,6 +82,7 @@ class PlayerRewardLiveTests {
             SSLContext tls = SSLContext.getInstance("TLS");
             tls.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
             SSLContext.setDefault(tls);
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(tls.getSocketFactory());
             RSAKey signing = new RSAKeyGenerator(2048).keyID("fixture").generate();
             byte[] publicKeys = new JWKSet(signing.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
             jwks = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -183,6 +185,7 @@ class PlayerRewardLiveTests {
             if (application != null) { application.close(); }
             if (jwks != null) { jwks.stop(0); }
             SSLContext.setDefault(oldContext);
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(oldSocketFactory);
             try (var paths = Files.walk(temporary)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { Files.deleteIfExists(path); }
             }
