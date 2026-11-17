@@ -26,6 +26,7 @@ public class SecurityConfiguration {
     SecurityFilterChain securityFilterChain(HttpSecurity http,
             OnboardingSettings settings, RewardSettings rewardSettings, @Value("${PLAYER_OIDC_AUDIENCE}") String audience) throws Exception {
         var authenticationConverter = new JwtAuthenticationConverter();
+        var timestamps = new RequiredJwtTimestampValidator();
         var onboarding = new OnboardingAuthorization(settings,audience);
         var rewards = new RewardAuthorization(rewardSettings,audience);
         return http
@@ -49,13 +50,8 @@ public class SecurityConfiguration {
                     .authenticationEntryPoint((request,response,error) -> OnboardingErrors.write(request,response,401,"UNAUTHENTICATED"))
                     .accessDeniedHandler((request,response,error) -> OnboardingErrors.write(request,response,403,"FORBIDDEN"))
                     .jwt(jwt -> jwt.jwtAuthenticationConverter(token -> {
-                    var now = java.time.Instant.now();
-                    if (token.getExpiresAt() == null || token.getIssuedAt() == null
-                            || !token.getExpiresAt().isAfter(token.getIssuedAt())
-                            || token.getExpiresAt().isBefore(now.minusSeconds(30))
-                            || token.getIssuedAt().isAfter(now.plusSeconds(30))
-                            || (token.getNotBefore() != null && token.getNotBefore().isAfter(now.plusSeconds(30)))) {
-                        throw new InvalidBearerTokenException("Valid exp and iat claims are required");
+                    if (timestamps.validate(token).hasErrors()) {
+                        throw new InvalidBearerTokenException("JWT timestamp claims are invalid");
                     }
                     if (token.getSubject() == null || token.getSubject().isBlank()) {
                         throw new InvalidBearerTokenException("A nonblank subject claim is required");

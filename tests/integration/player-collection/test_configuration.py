@@ -37,6 +37,16 @@ class IntegrationConfigurationTests(unittest.TestCase):
         self.assertEqual(player['PLAYER_ONBOARDING_COLLECTION_ORIGIN'], 'https://collection:8443')
         self.assertEqual(player['PLAYER_ONBOARDING_COLLECTION_CERTIFICATE'], '/trust/collection.pem')
 
+    def test_collection_uses_pem_inputs_from_its_read_only_tls_mount(self):
+        service = self.config['services']['collection']
+        env = service['environment']
+        self.assertEqual(env['COLLECTION_TLS_CERTIFICATE'], '/tls/server.pem')
+        self.assertEqual(env['COLLECTION_TLS_PRIVATE_KEY'], '/tls/server.key')
+        self.assertNotIn('SERVER_SSL_KEY_STORE', env)
+        mount = next(m for m in service['volumes'] if m['target'] == '/tls')
+        self.assertTrue(mount['read_only'])
+        self.assertEqual(pathlib.Path(mount['source']), ROOT/'.local/collection')
+
     def test_migrations_finish_before_runtime_and_secrets_are_not_shared(self):
         for service in ('player', 'collection'):
             runtime = self.config['services'][service]

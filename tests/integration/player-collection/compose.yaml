@@ -79,7 +79,7 @@ services:
       - collection-data:/var/lib/postgresql/data
       - ./db-entrypoint.sh:/integration/db-entrypoint.sh:ro
       - ./pg_hba.conf:/etc/postgresql/integration-hba.conf:ro
-      - ./.local/collection-source/services/collection-service/db/collection-init.sql:/docker-entrypoint-initdb.d/roles.sql:ro
+      - ../../../services/collection-service/db/collection-init.sql:/docker-entrypoint-initdb.d/roles.sql:ro
       - ./.local/collection-db:/fixture:ro
     secrets:
       - source: collection-bootstrap
@@ -192,9 +192,8 @@ services:
       MODE: runtime
       SERVER_PORT: '8443'
       SERVER_SSL_ENABLED: 'true'
-      SERVER_SSL_KEY_STORE: file:/tls/server.p12
-      SERVER_SSL_KEY_STORE_PASSWORD: '${COLLECTION_TLS_PASSWORD:?}'
-      SERVER_SSL_KEY_STORE_TYPE: PKCS12
+      COLLECTION_TLS_CERTIFICATE: /tls/server.pem
+      COLLECTION_TLS_PRIVATE_KEY: /tls/server.key
       JAVA_TOOL_OPTIONS: '-Djavax.net.ssl.trustStore=/trust/trust.p12 -Djavax.net.ssl.trustStorePassword=${TRUST_PASSWORD:?} -Djavax.net.ssl.trustStoreType=PKCS12'
     volumes:
       - ./.local/collection:/tls:ro

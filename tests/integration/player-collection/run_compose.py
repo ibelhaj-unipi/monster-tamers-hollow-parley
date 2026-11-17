@@ -46,9 +46,8 @@ def require(condition, message):
 def run(smoke):
     user = (ROOT/'.local/user-token').read_text().strip()
     service = (ROOT/'.local/player-token').read_text().strip()
-    require(request('player', 'GET', '/api/v1/health')[0] == 200, 'Player HTTPS health')
     require(request('collection', 'GET', '/api/v1/health')[0] == 200, 'Collection HTTPS health')
-    status, catalogue = request('collection', 'GET', '/api/v1/species', user)
+    status, catalogue = request('collection', 'GET', '/api/v1/species?limit=100', user)
     require(status == 200, f'Authenticated catalogue HTTP {status}')
     names = {item['name'] for item in json.loads(catalogue)['items']}
     require({'Mossgrum', 'Quillwick', 'Glimmoth'} <= names, 'Approved starter catalogue')

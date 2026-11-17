@@ -1,0 +1,106 @@
+package it.unipi.monstertamers.collectionservice.security;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.AuthenticationEntryPoint;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+
+import it.unipi.monstertamers.collectionservice.api.ApiErrorWriter;
+
+@Configuration
+public class SecurityConfiguration {
+	private static final Duration JWT_CLOCK_SKEW = Duration.ofSeconds(30);
+
+	@Bean
+	Clock collectionClock() {
+		return Clock.systemUTC();
+	}
+
+	@Bean
+	SecurityFilterChain securityFilterChain(HttpSecurity http, ApiErrorWriter errors) throws Exception {
+		var authenticationConverter = new JwtAuthenticationConverter();
+		AuthenticationEntryPoint apiAuthenticationEntryPoint = (request, response, exception) -> errors.write(request,
+				response, org.springframework.http.HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication required.");
+		return http
+				.csrf(csrf -> csrf.disable())
+				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+				.authorizeHttpRequests(authorize -> authorize
+						.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+						.requestMatchers("/internal/**", "/api/v1/internal/**").denyAll()
+						.anyRequest().authenticated())
+				.exceptionHandling(exceptions -> exceptions
+						.authenticationEntryPoint(apiAuthenticationEntryPoint)
+						.accessDeniedHandler((request, response, exception) -> errors.write(request, response,
+								org.springframework.http.HttpStatus.FORBIDDEN, "FORBIDDEN", "This operation is not available.")))
+				.oauth2ResourceServer(resourceServer -> resourceServer
+						.authenticationEntryPoint(apiAuthenticationEntryPoint)
+						.jwt(jwt -> jwt.jwtAuthenticationConverter(token -> {
+							if (token.getSubject() == null || token.getSubject().isBlank()) {
+								throw new InvalidBearerTokenException("A nonblank subject claim is required");
+							}
+							return authenticationConverter.convert(token);
+						})))
+				.build();
+	}
+
+	@Bean
+	JwtDecoder collectionJwtDecoder(
+			@Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
+			@Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
+			@Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String audience,
+			Clock clock) {
+		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+		decoder.setJwtValidator(tokenValidator(issuer, audience, clock));
+		return decoder;
+	}
+
+	public static OAuth2TokenValidator<Jwt> tokenValidator(String issuer, String audience, Clock clock) {
+		OAuth2TokenValidator<Jwt> audienceValidator = token -> token.getAudience().contains(audience)
+				? OAuth2TokenValidatorResult.success()
+				: failure("Required audience is missing");
+		return new DelegatingOAuth2TokenValidator<>(new JwtIssuerValidator(issuer),
+			timestampValidator(clock, JWT_CLOCK_SKEW), audienceValidator);
+	}
+
+	static OAuth2TokenValidator<Jwt> timestampValidator(Clock clock, Duration allowedClockSkew) {
+		JwtTimestampValidator timestampValidator = new JwtTimestampValidator(allowedClockSkew);
+		timestampValidator.setClock(clock);
+		return new DelegatingOAuth2TokenValidator<>(timestampValidator, issuedAtValidator(clock, allowedClockSkew));
+	}
+
+	static OAuth2TokenValidator<Jwt> issuedAtValidator(Clock clock, Duration allowedClockSkew) {
+		return token -> {
+			Instant issuedAt = token.getIssuedAt();
+			Instant expiresAt = token.getExpiresAt();
+			Instant now = clock.instant();
+			if (issuedAt == null || expiresAt == null || issuedAt.isAfter(now.plus(allowedClockSkew))
+					|| !expiresAt.isAfter(issuedAt)) {
+				return failure("Token must have a valid issued-at and expiration time");
+			}
+			return OAuth2TokenValidatorResult.success();
+		};
+	}
+
+	private static OAuth2TokenValidatorResult failure(String description) {
+		return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", description, null));
+	}
+}

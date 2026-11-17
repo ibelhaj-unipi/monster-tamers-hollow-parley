@@ -16,6 +16,14 @@ Positive tests: all outcome/tier rewards; new capture, duplicate Bond growth and
 
 Negative tests: unauthenticated/user/wrong-client/audience/scope/player requests; plaintext transport; unknown fields or arbitrary amounts; mismatched receipt/result/player/policy; invalid Bond transitions/bonus kind; missing or unavailable Collection; changed command, reused entitlement and sequence gaps; direct database UPDATE/INSERT/DELETE/DDL outside runtime grants. Failed settlement must leave both Standing and receipt state unchanged.
 
+## JWT timestamps
+
+The shared authentication converter runs `RequiredJwtTimestampValidator` after the existing signature, issuer and audience checks and before creating authentication for any public or internal route. It requires valid `exp` and `iat`, with expiration after issuance, and applies a 30-second tolerance to expiration, future issuance and optional `nbf`. Missing or malformed claims return 401. Exact 30-second boundaries are covered with a fixed clock; signed-JWT filter-chain tests cover both permitted and rejected cases.
+
+Subject, internal audience, Encounter client/subject, scope and signed player identity checks are unchanged. The live HTTPS/PostgreSQL test verifies that rejected requests leave Standing, result sequence and receipts unchanged, then runs the existing valid settlement/replay Postman collection and restart checks. Collection receipt retrieval and database migrations are unchanged.
+
+PR #12 already enforces the same timestamp policy inline. When its branch is updated later, reconcile the shared security configuration around the centralized validator while preserving onboarding authorization. This correction does not resolve identity ADR Q7 or implement the separate certificate-pinning milestone.
+
 ## Integration
 
 Encounter calls `PUT /internal/v1/encounter-standing/{encounterId}` with the rulebook's StandingCommand. Player reads Collection's `GET /internal/v1/encounter-captures/{encounterId}` and exposes a service-only GET for the committed StandingReceipt. The Gateway must not route `/internal/**`. These contracts do not require implementing either provider in this branch.

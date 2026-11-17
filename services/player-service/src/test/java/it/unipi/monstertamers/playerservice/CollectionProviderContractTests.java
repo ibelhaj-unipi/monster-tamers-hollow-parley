@@ -44,9 +44,14 @@ class CollectionProviderContractTests {
         }
         Path trustFile=temp.resolve("identity-trust.p12");String trustPassword=UUID.randomUUID().toString();
         try(var out=Files.newOutputStream(trustFile)){trust.store(out,trustPassword.toCharArray());}
+        var providerKeys=java.security.KeyStore.getInstance("PKCS12");
+        try(var in=Files.newInputStream(harness.collectionTls.store())){providerKeys.load(in,harness.collectionTls.password().toCharArray());}
+        var providerKey=providerKeys.getKey(providerKeys.aliases().nextElement(),harness.collectionTls.password().toCharArray());
+        Path providerKeyFile=temp.resolve("provider-key.pem");
+        Files.writeString(providerKeyFile,"-----BEGIN PRIVATE KEY-----\n"+java.util.Base64.getMimeEncoder(64,new byte[]{10}).encodeToString(providerKey.getEncoded())+"\n-----END PRIVATE KEY-----\n");
         var launch=new ProcessBuilder(java(),"-Djavax.net.ssl.trustStore="+trustFile,"-Djavax.net.ssl.trustStorePassword="+trustPassword,
                 "-Djavax.net.ssl.trustStoreType=PKCS12","-jar",jar.toString(),"--server.address=127.0.0.1","--server.port="+port,
-                "--server.ssl.enabled=true","--server.ssl.key-store="+harness.collectionTls.store().toUri(),"--server.ssl.key-store-password="+harness.collectionTls.password(),"--server.ssl.key-store-type=PKCS12");
+                "--server.ssl.enabled=true","--server.ssl.certificate="+harness.collectionTls.certificate(),"--server.ssl.certificate-private-key="+providerKeyFile);
         launch.environment().putAll(env);provider=launch.redirectErrorStream(true).redirectOutput(temp.resolve("provider.log").toFile()).start();
         long deadline=System.nanoTime()+Duration.ofSeconds(60).toNanos();
         while(true){
@@ -68,7 +73,7 @@ class CollectionProviderContractTests {
     }
     @Test void authenticatedCatalogueIncludesTheThreeApprovedStarters() throws Exception {
         String user=harness.token("catalogue-reader","hollow-parley-web",List.of("collection-service"),null);
-        var response=harness.request(origin,"GET","/api/v1/species",user,null,null);
+        var response=harness.request(origin,"GET","/api/v1/species?limit=100",user,null,null);
         assertThat(response.statusCode()).isEqualTo(200);
         var names=new HashSet<String>();for(var item:harness.json(response).path("items"))names.add(item.path("name").asText());
         assertThat(names).contains("Mossgrum","Quillwick","Glimmoth");
