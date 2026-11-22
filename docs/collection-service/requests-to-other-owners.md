@@ -20,3 +20,11 @@ Forward authenticated HTTPS requests for `/api/v1/collection` and `/api/v1/colle
 Run the Collection unit/controller tests, PostgreSQL Testcontainers suite, SpotBugs, dependency analysis, and image vulnerability checks in CI. The workflow is outside the Collection change scope.
 
 The Player Maven wrapper download failure reported separately is also owned by the Player/CI maintainers. The reported log omitted the HTTP status; capture that status before changing the wrapper distribution URL.
+# Encounter Service owner: confirm the immutable team snapshot consumer contract
+
+Collection now exposes the owner's saved ordered team at `GET/PUT /api/v1/team` and persists
+team version, rules version, validity and validation codes. Before Encounter integration, please
+confirm the internal HTTPS route, audience/client identity, scope, and snapshot schema expected
+for (ordered species ids, species definitions/traits, bonds, team version and rules version).
+Collection will expose a dedicated internal read-only snapshot after that contract is agreed;
+ordinary player JWTs must not access it. Owner: Encounter Service teammate.
