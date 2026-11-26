@@ -93,8 +93,8 @@ for service in player collection; do
   "${compose[@]}" exec -T "$service-service" sh -ec '
     test "$(id -u):$(id -g)" = 10001:10001
     test -r /run/tls/server.key
-    nslookup -type=A "$1"
-    if nslookup -type=A "$2"; then
+    nslookup -type=A "$1." 127.0.0.11
+    if nslookup -type=A "$2." 127.0.0.11; then
       echo "Unexpected DNS access to $2" >&2
       exit 1
     fi
