@@ -16,6 +16,10 @@ cleanup() {
   fi
   "${compose[@]}" down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
   docker image rm "$project-player:local" "$project-collection:local" >/dev/null 2>&1 || true
+  if [[ -d "$fixture/starter-auth" ]]; then
+    sudo rm -f "$fixture/starter-auth/token" "$fixture/starter-auth/.token-next"
+    sudo rmdir "$fixture/starter-auth"
+  fi
   rm -rf "$fixture"
 }
 trap cleanup EXIT
@@ -156,3 +160,22 @@ test "$(probe player player /api/v1/players/me/state)" = 401
 test "$(probe collection collection /api/v1/health)" = 200
 
 echo "Collection recovered after restart and Player stayed available."
+
+# Exercise the mount and rotation without creating an onboarding intent.
+export PLAYER_STARTER_TOKEN_DIRECTORY="$fixture/starter-auth"
+export PLAYER_ONBOARDING_COLLECTION_SUBJECT=smoke-collection-account
+sudo install -d -m 0700 -o 10001 -g 10001 "$PLAYER_STARTER_TOKEN_DIRECTORY"
+printf '%s' 'smoke-credential-before' > "$fixture/starter-fixture"
+sudo install -m 0400 -o 10001 -g 10001 "$fixture/starter-fixture" "$PLAYER_STARTER_TOKEN_DIRECTORY/token"
+starter=("${compose[@]}" -f compose.starter.yaml)
+"${starter[@]}" up --no-deps --wait --wait-timeout 90 player-service
+player=$("${starter[@]}" ps -q player-service)
+docker inspect "$player" | jq -e '.[0].Mounts |
+  any(.[]; .Destination == "/run/player-starter-auth" and .RW == false)' >/dev/null
+"${starter[@]}" exec -T player-service sh -ec 'test "$(cat /run/player-starter-auth/token)" = smoke-credential-before'
+printf '%s' 'smoke-credential-after' > "$fixture/starter-fixture"
+sudo install -m 0400 -o 10001 -g 10001 "$fixture/starter-fixture" "$PLAYER_STARTER_TOKEN_DIRECTORY/.token-next"
+sudo mv "$PLAYER_STARTER_TOKEN_DIRECTORY/.token-next" "$PLAYER_STARTER_TOKEN_DIRECTORY/token"
+"${starter[@]}" exec -T player-service sh -ec 'test "$(cat /run/player-starter-auth/token)" = smoke-credential-after'
+test "$("${starter[@]}" ps -q player-service)" = "$player"
+echo "Player's read-only credential mount reflected atomic rotation without recreating the app."

@@ -57,7 +57,13 @@ class CollectionStarterHttpsTests {
         assertThat(first.playerId()).isEqualTo(intent.playerId());assertThat(auth.get()).isEqualTo("Bearer service-token");
         assertThat(path.get()).isEqualTo("/internal/v1/players/"+intent.playerId()+"/starter-grant");
         assertThat(OnboardingJson.mapper().readTree(body.get()).size()).isEqualTo(3);assertThat(body.get()).doesNotContain("species");
-        Files.writeString(token,"refreshed-token");status=200;assertThat(client.grant(intent)).isEqualTo(first);
+        var firstRequest = OnboardingJson.mapper().readTree(body.get());
+        Path replacement = Files.writeString(temp.resolve("token-next"), "refreshed-token");
+        Files.move(replacement, token, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+
+        status = 200;
+        assertThat(client.grant(intent)).isEqualTo(first);
+        assertThat(OnboardingJson.mapper().readTree(body.get())).isEqualTo(firstRequest);
         assertThat(auth.get()).isEqualTo("Bearer refreshed-token");
     }
     @Test void rejectsUnsafeOriginsMissingPinsAndExpiredAnchors() {
