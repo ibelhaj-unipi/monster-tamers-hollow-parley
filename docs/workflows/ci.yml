@@ -33,6 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Build runtime image
+        id: runtime-build
         if: matrix.target != 'gate-fixture'
         working-directory: services/${{ matrix.target }}
         run: |
@@ -99,6 +100,29 @@ jobs:
             clean-trivy.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Verify non-root runtime and HTTPS startup
+        if: "!cancelled() && steps.runtime-build.outcome == 'success'"
+        shell: bash
+        env:
+          SMOKE_SERVICE: ${{ matrix.target }}
+        run: bash tests/component/runtime-image-smoke.sh
+
+  collection-service:
+    name: Collection Service checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Collection Maven tests and SpotBugs
+        working-directory: services/collection-service
+        run: sh ./mvnw -B clean verify spotbugs:check
 
   player-service:
     name: Player Service checks
