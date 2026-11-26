@@ -43,11 +43,47 @@ for service in player collection; do
   } >> "$fixture/smoke.env"
 done
 
+issuer=https://player-test-identity:8443
+audience=compose-player-lifecycle
+mkdir "$fixture/identity-tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=player-test-identity \
+  -addext subjectAltName=DNS:player-test-identity \
+  -keyout "$fixture/identity-tls/server.key" -out "$fixture/identity-tls/server.pem" 2>/dev/null
+sudo chown 10001:10001 "$fixture/identity-tls/server.key"
+chmod 755 "$fixture/identity-tls"
+chmod 644 "$fixture/identity-tls/server.pem"
+keytool -importcert -noprompt -alias smoke-identity -storetype PKCS12 \
+  -keystore "$fixture/identity-trust.p12" -storepass changeit -file "$fixture/identity-tls/server.pem"
+chmod 644 "$fixture/identity-trust.p12"
+python3 tests/component/player-lifecycle-fixture.py "$fixture" "$issuer" "$audience"
+
 cat > "$fixture/probe.yaml" <<EOF_PROBE
 services:
+  player-test-identity:
+    image: $project-player:local
+    pull_policy: never
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+    working_dir: /run/jwks
+    entrypoint: [openssl, s_server, -HTTP, -quiet, -accept, "8443", -min_protocol, TLSv1.2,
+                 -cert, /run/identity-tls/server.pem, -key, /run/identity-tls/server.key]
+    volumes:
+      - "$fixture/identity-tls:/run/identity-tls:ro"
+      - "$fixture/jwks:/run/jwks:ro"
   player-service:
     image: $project-player:local
     ports: ["127.0.0.1::8443"]
+    environment:
+      PLAYER_OIDC_ISSUER: $issuer
+      PLAYER_OIDC_JWK_SET_URI: $issuer/keys
+      PLAYER_OIDC_AUDIENCE: $audience
+      SPRING_APPLICATION_JSON: '{"player":{"onboarding":{"worker-enabled":false}}}'
+      JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/player-identity/trust.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
+    volumes:
+      - "$fixture/identity-trust.p12:/run/player-identity/trust.p12:ro"
   player-migrator:
     image: $project-player:local
   collection-service:
@@ -68,12 +104,13 @@ EOF_PROBE
 
 probe() {
   local service=$1 trust=$2 endpoint=$3
+  shift 3
   local address port
   address=$("${compose[@]}" port "$service-service" 8443)
   port=${address##*:}
   curl --silent --show-error --noproxy '*' --max-time 5 --cacert "$fixture/$trust.pem" \
     --resolve "$service-service:$port:127.0.0.1" -o "$fixture/response.json" \
-    -w '%{http_code}' "https://$service-service:$port$endpoint"
+    -w '%{http_code}' "$@" "https://$service-service:$port$endpoint"
 }
 
 database_query() {
@@ -81,6 +118,66 @@ database_query() {
     PGPASSWORD="$POSTGRES_PASSWORD" psql -XAtq -h 127.0.0.1 \
       -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "$1"
   ' sh "$2"
+}
+
+player_request() {
+  local label=$1 expected=$2 method=$3 path=$4
+  shift 4
+  local status
+  status=$(probe player player "/api/v1/players/me$path" -X "$method" "$@")
+  if [[ "$status" != "$expected" ]]; then
+    printf '%s: expected HTTP %s, got %s\n' "$label" "$expected" "$status" >&2
+    return 1
+  fi
+}
+
+player_lifecycle() {
+  local id snapshot container started
+  local owner=(-H "@$fixture/owner.headers")
+  local peer=(-H "@$fixture/peer.headers")
+  local charter=(-H 'Content-Type: application/json' --data '{"charter":"MEDIATOR"}')
+  local different=(-H 'Content-Type: application/json' --data '{"charter":"DROVER"}')
+  player_request unauthenticated 401 GET /state
+  player_request wrong-audience 401 GET /state -H "@$fixture/wrong-audience.headers"
+  player_request provision 201 POST '' "${owner[@]}"
+  id=$(jq -er '.playerId | select(test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))' "$fixture/response.json")
+  player_request provision-replay 201 POST '' "${owner[@]}"
+  jq -e --arg id "$id" '.playerId == $id' "$fixture/response.json" >/dev/null
+  player_request choose-charter 201 PUT /charter "${owner[@]}" "${charter[@]}"
+  jq -e --arg id "$id" '.playerId == $id and .charter == "MEDIATOR" and
+    .standing == "0" and .rank == 1 and .onboardingStatus == "NOT_STARTED"' "$fixture/response.json" >/dev/null
+  snapshot=$(jq -cS . "$fixture/response.json")
+  player_request replay-charter 200 PUT /charter "${owner[@]}" "${charter[@]}"
+  test "$(jq -cS . "$fixture/response.json")" = "$snapshot"
+  player_request conflicting-charter 409 PUT /charter "${owner[@]}" "${different[@]}"
+  player_request unchanged-after-conflict 200 GET /state "${owner[@]}"
+  test "$(jq -cS . "$fixture/response.json")" = "$snapshot"
+  test "$(database_query player 'SELECT count(*) FROM player_service.players')" = 1
+
+  container=$("${compose[@]}" ps -q player-service)
+  started=$(docker inspect --format '{{.State.StartedAt}}' "$container")
+  "${compose[@]}" restart player-service
+  for attempt in {1..24}; do
+    if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]; then break; fi
+    sleep 2
+  done
+  test "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy
+  test "$(docker inspect --format '{{.State.StartedAt}}' "$container")" != "$started"
+  player_request persisted-state 200 GET /state "${owner[@]}"
+  test "$(jq -cS . "$fixture/response.json")" = "$snapshot"
+
+  player_request unprovisioned-peer 404 GET /state "${peer[@]}"
+  player_request peer-provision 201 POST '' "${peer[@]}"
+  jq -e --arg id "$id" '.playerId != $id and (.playerId | type == "string")' "$fixture/response.json" >/dev/null
+  player_request peer-targeted-override 400 PUT /charter "${peer[@]}" \
+    -H 'Content-Type: application/json' --data "$(jq -cn --arg id "$id" '{playerId:$id,charter:"DROVER"}')"
+  player_request peer-charter 201 PUT /charter "${peer[@]}" "${different[@]}"
+  jq -e --arg id "$id" '.playerId != $id and .charter == "DROVER"' "$fixture/response.json" >/dev/null
+  player_request owner-isolated 200 GET /state "${owner[@]}"
+  test "$(jq -cS . "$fixture/response.json")" = "$snapshot"
+  test "$(database_query player 'SELECT count(*) FROM player_service.players')" = 2
+  test "$(database_query player 'SELECT count(*) FROM player_service.starter_onboarding')" = 0
+  echo "Player lifecycle verified: signed JWTs, Charter replay and conflict, restart durability, and owner isolation."
 }
 
 for service in player collection; do
@@ -145,6 +242,7 @@ for service in player collection; do
 done
 test "$(database_query collection 'SELECT count(*) FROM collection_service.species')" = "$species_before"
 echo "Both databases retained migration history after restart. Collection catalogue rows persisted."
+player_lifecycle
 
 collection_address=$("${compose[@]}" port collection-service 8443)
 collection_port=${collection_address##*:}
