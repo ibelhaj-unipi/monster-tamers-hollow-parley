@@ -208,7 +208,7 @@ paths:
       description: Requires both configured Player and internal audiences, the configured
         Encounter client and subject, player:standing:write scope, and a signed player_id
         matching the command. Player fetches the bound Collection receipt from its configured
-        HTTPS origin. Exact retries return the original receipt before new dependency
+        HTTPS origin with its pinned leaf certificate. Exact retries return the original receipt before new dependency
         or policy checks; changed payloads conflict. No arbitrary Standing amount is
         accepted.
       requestBody:

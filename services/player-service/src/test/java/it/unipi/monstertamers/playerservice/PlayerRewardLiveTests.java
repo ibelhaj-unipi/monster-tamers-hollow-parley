@@ -130,6 +130,7 @@ class PlayerRewardLiveTests {
             properties.put("player.rewards.encounter-subject", "encounter-fixture");
             properties.put("player.rewards.collection-origin", issuer);
             properties.put("player.rewards.collection-token-file", collectionTokenFile.toString());
+            properties.put("player.rewards.collection-certificate", certificate.toString());
             properties.put("server.address", "127.0.0.1"); properties.put("server.port", "0");
             properties.put("server.ssl.enabled", "true"); properties.put("server.ssl.key-store", store.toUri().toString());
             properties.put("server.ssl.key-store-password", password); properties.put("server.ssl.key-store-type", "PKCS12");
