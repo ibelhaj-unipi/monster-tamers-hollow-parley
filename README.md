@@ -45,7 +45,7 @@ The Maven tests that use Testcontainers require a Docker daemon that Testcontain
 
 ## Continuous integration
 
-The first CI workflow runs on pull requests targeting `main` and pushes to `main`, using Ubuntu 24.04 and Java 21 Temurin. It runs the same Maven and component-test commands shown above, then runs the pinned SpotBugs check:
+The CI workflow runs on pull request events and on pushes to `main`. The Player job uses Ubuntu 24.04 and Java 21 Temurin to run the Maven and component tests shown above, plus the pinned SpotBugs check:
 
 ```sh
 cd services/player-service
@@ -55,9 +55,9 @@ cd ../..
 python3 -m unittest discover -s tests/component/player-service -v
 ```
 
-The workflow also runs Trivy's filesystem vulnerability scanner against `services/player-service`, using the Maven project manifest/dependency scope and failing on High or Critical findings. This is not a built-container image scan. The GitHub Actions job summary reports Maven/component test counts and per-check outcomes. Surefire, SpotBugs, Trivy, and component test reports are uploaded as the `ci-reports` workflow artifact, including when a check fails. Action-level caches are disabled so the workflow does not invoke mutable transitive cache actions.
+The Player job scans Maven dependencies with Trivy and uploads Surefire, SpotBugs, Trivy, and component reports as `ci-reports`. The job summary reports test counts and check outcomes.
 
-This initial workflow does not verify complete Compose runtime startup, the Codespace Docker bridge behavior, the unimplemented services or complete architecture, container images (the image-scan requirement remains open), or broad application security/SAST coverage. It uses no application credentials. The workflow source is mirrored at `docs/workflows/ci.yml`; CI checks that the two copies remain identical.
+Independent Player and Collection jobs build the runtime images from their service Dockerfiles and scan them in the runner's local Docker daemon. Both scan types fail on HIGH or CRITICAL vulnerabilities. Each image job records the built image ID and uploads its JSON report, including on vulnerability failures. Image builds and scans use no application credentials or registry pushes. The workflow source is mirrored at `docs/workflows/ci.yml`, and CI checks that the copies match.
 
 ### Compose operations
 

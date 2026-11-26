@@ -15,6 +15,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runtime-image:
+    name: ${{ matrix.service }} runtime image scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [player-service, collection-service]
+    env:
+      IMAGE_REF: monster-tamers/${{ matrix.service }}:${{ github.sha }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build runtime image
+        working-directory: services/${{ matrix.service }}
+        run: |
+          docker build --tag "$IMAGE_REF" .
+          docker image inspect --format 'Image ID {{.Id}}' "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Scan built runtime image
+        uses: aquasecurity/trivy-action@76071ef0d7ec797419534a183b498b4d6366cf37 # v0.31.0
+        with:
+          version: v0.76.2
+          cache: false
+          scan-type: image
+          scan-ref: ${{ env.IMAGE_REF }}
+          scanners: vuln
+          format: json
+          output: runtime-trivy.json
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+        env:
+          TRIVY_IMAGE_SRC: docker
+
+      - name: Upload runtime scan report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.service }}-runtime-scan
+          path: runtime-trivy.json
+          if-no-files-found: warn
+          retention-days: 7
+
   player-service:
     name: Player Service checks
     runs-on: ubuntu-24.04
