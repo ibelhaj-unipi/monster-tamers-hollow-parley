@@ -8,6 +8,11 @@ compose=(docker compose --project-name "$project" --env-file "$fixture/smoke.env
   -f compose.yaml -f compose.backend.yaml -f "$fixture/probe.yaml")
 
 cleanup() {
+  local result=$?
+  if (( result )); then
+    "${compose[@]}" ps -a || true
+    "${compose[@]}" logs --no-color --tail 80 || true
+  fi
   "${compose[@]}" down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
   docker image rm "$project-player:local" "$project-collection:local" >/dev/null 2>&1 || true
   rm -rf "$fixture"
@@ -15,7 +20,8 @@ cleanup() {
 trap cleanup EXIT
 
 umask 077
-cat .env.example .env.backend.example | grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION)_TLS_.*_FILE)=' > "$fixture/smoke.env"
+{ cat .env.example; printf '\n'; cat .env.backend.example; } |
+  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION)_TLS_.*_FILE)=' > "$fixture/smoke.env"
 for service in player collection; do
   prefix=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$service-service" \
@@ -47,6 +53,12 @@ services:
 EOF_PROBE
 
 "${compose[@]}" config --quiet
+"${compose[@]}" config --format json | jq -e '
+  all(.services | to_entries[];
+    if (.key == "player-service" or .key == "collection-service")
+    then (.value.ports | length == 1 and .[0].host_ip == "127.0.0.1" and .[0].target == 8443)
+    else (.value.ports // [] | length == 0)
+    end)' >/dev/null
 "${compose[@]}" up --build --wait --wait-timeout 180
 
 probe() {
@@ -70,6 +82,13 @@ for service in player collection; do
   if [[ "$service" == player ]]; then peer=collection; else peer=player; fi
   container=$("${compose[@]}" ps -a -q "$service-migrator")
   test "$(docker inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$container")" = exited:0
+  app=$("${compose[@]}" ps -q "$service-service")
+  docker inspect "$app" | jq -e '.[0] |
+    .State.Health.Status == "healthy" and
+    .HostConfig.ReadonlyRootfs and
+    (.HostConfig.CapDrop | index("ALL") != null) and
+    (.HostConfig.PortBindings | keys == ["8443/tcp"] and
+      (.["8443/tcp"] | length == 1 and .[0].HostIp == "127.0.0.1"))' >/dev/null
   "${compose[@]}" exec -T "$service-service" sh -ec '
     test "$(id -u):$(id -g)" = 10001:10001
     test -r /run/tls/server.key
@@ -77,6 +96,7 @@ for service in player collection; do
     ! nslookup "$2" >/dev/null 2>&1
   ' sh "$service-postgres" "$peer-postgres"
   database=$("${compose[@]}" ps -q "$service-postgres")
+  test "$(docker inspect --format '{{.State.Health.Status}}' "$database")" = healthy
   test "$(docker inspect --format '{{len .HostConfig.PortBindings}}' "$database")" = 0
   test "$(database_query "$service" "SELECT count(*) > 0 FROM ${service}_service.flyway_schema_history WHERE success")" = t
   "${compose[@]}" exec -T "$service-postgres" sh -ec '
@@ -93,6 +113,7 @@ for service in player collection; do
     fi
     grep -q "permission denied" /tmp/backend-smoke-ddl
   ' sh "$service"
+  echo "$service: PostgreSQL healthy, migration complete, runtime role restricted, network isolated and HTTPS container hardened."
 done
 
 test "$(probe player player /api/v1/players/me/state)" = 401
@@ -101,6 +122,7 @@ jq -e '.status == "UP"' "$fixture/response.json"
 wrong_ca_status=0
 probe collection player /api/v1/health || wrong_ca_status=$?
 test "$wrong_ca_status" = 60
+echo "Verified both HTTPS responses and rejection of an incorrect trust certificate."
 
 species_before=$(database_query collection 'SELECT count(*) FROM collection_service.species')
 test "$species_before" -gt 0
@@ -114,6 +136,7 @@ for service in player collection; do
   test "$(database_query "$service" "SELECT count(*) > 0 FROM ${service}_service.flyway_schema_history WHERE success")" = t
 done
 test "$(database_query collection 'SELECT count(*) FROM collection_service.species')" = "$species_before"
+echo "Both databases retained migration history after restart. Collection catalogue rows persisted."
 
 collection_address=$("${compose[@]}" port collection-service 8443)
 collection_port=${collection_address##*:}
@@ -128,4 +151,4 @@ test "$(probe player player /api/v1/players/me/state)" = 401
 "${compose[@]}" up --wait --wait-timeout 90 collection-service
 test "$(probe collection collection /api/v1/health)" = 200
 
-echo "Backend Compose smoke passed"
+echo "Collection recovered after restart and Player stayed available."
