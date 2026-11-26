@@ -124,6 +124,17 @@ jobs:
         working-directory: services/collection-service
         run: sh ./mvnw -B clean verify spotbugs:check
 
+  backend-compose:
+    name: Player and Collection Compose smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Start and verify the disposable backend
+        run: bash tests/component/backend-compose-smoke.sh
+
   player-service:
     name: Player Service checks
     runs-on: ubuntu-24.04
