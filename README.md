@@ -59,6 +59,8 @@ The Player job scans Maven dependencies with Trivy and uploads Surefire, SpotBug
 
 Independent Player and Collection jobs build the runtime images from their service Dockerfiles and scan them in the runner's local Docker daemon. Both scan types fail on HIGH or CRITICAL vulnerabilities. Each image job records the built image ID and uploads its JSON report, including on vulnerability failures. Image builds and scans use no application credentials or registry pushes. The workflow source is mirrored at `docs/workflows/ci.yml`, and CI checks that the copies match.
 
+The gate fixture job scans two disposable images from a temporary build context. It checks that the clean image passes and that the image containing a checksum-pinned Log4j test JAR fails with the vulnerability exit code and reports CVE-2021-44228. The fixture images are never started or shipped.
+
 ### Compose operations
 
 Run these commands from the repository root:
