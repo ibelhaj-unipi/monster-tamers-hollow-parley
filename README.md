@@ -65,6 +65,8 @@ Both runtime images use the same digest-pinned Temurin Java 21 JRE on Alpine. CI
 
 ### Compose operations
 
+When enabling Player reward settlement, set `player.rewards.collection-origin` to Collection's HTTPS origin, `player.rewards.collection-token-file` to the service credential path, and `player.rewards.collection-certificate` to a read-only PEM file containing Collection's current leaf. Player refuses to start with an invalid pin when this origin is configured. Replace the pin with the new server leaf and restart Player when rotating the Collection certificate.
+
 Run these commands from the repository root:
 
 ```sh
