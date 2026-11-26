@@ -109,6 +109,12 @@ Check that both migrators exited with code zero and both applications are health
 
 The existing Player configuration test command above also validates the backend overlay. CI runs `bash tests/component/backend-compose-smoke.sh` on a Docker runner to verify the actual containers. Run the same script on a disposable Linux host with Docker, Compose v2, OpenSSL, curl, jq and sudo. It generates credentials and TLS material, publishes temporary loopback app ports, and checks migration, HTTPS, wrong trust, database isolation, persistence and recovery. It removes its isolated project and volumes when finished.
 
+### Wire the starter client after provider acceptance
+
+After a reviewed Collection provider passes the real starter acceptance suite, add `-f compose.starter.yaml` after the backend overlay. Set `PLAYER_STARTER_TOKEN_DIRECTORY` to a dedicated host directory and `PLAYER_ONBOARDING_COLLECTION_SUBJECT` to the agreed Collection service-account subject for Player's onboarding source endpoint. The override points Player at Collection's internal HTTPS listener and uses the backend overlay's pinned Collection leaf. The default Player and backend configurations leave outbound starter calls disabled.
+
+Mount only the Player service token in that directory as `token`. Give UID/GID `10001:10001` read access to the file and traversal access to the directory. Use issuer-signed credentials with the agreed Player service caller identity, Collection public and internal audiences, and `collection:starter-grant:write` scope. Rotate short-lived tokens by writing a restricted replacement in the same host directory and atomically renaming it over `token`. Player reads the current file on each attempt, and the directory bind exposes the replacement without restarting Player. During TLS leaf rotation, recreate Player with the new read-only pin mount after coordinating the provider certificate change. Never reuse a player login token.
+
 ### Integration points
 
 - **Encounter:** Add its verified image, one-shot migrator and private PostgreSQL network and volume once Kumar's implementation lands. Attach the application to the backend network after its contracts are reviewed.

@@ -108,6 +108,35 @@ class BackendComposeConfigurationTests(unittest.TestCase):
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn(missing, result.stderr)
 
+    def test_starter_overlay_mounts_only_player_credential_directory(self):
+        command = [*COMPOSE, "--env-file", ".env.backend.example", "-f", "compose.starter.yaml"]
+        environment = os.environ.copy()
+        environment["PLAYER_STARTER_TOKEN_DIRECTORY"] = "/test/rotating-player-secret"
+        environment["PLAYER_ONBOARDING_COLLECTION_SUBJECT"] = "test-collection-account"
+        result = subprocess.run([*command, "config", "--format", "json"],
+                                cwd=ROOT, env=environment, check=True, capture_output=True, text=True)
+        services = json.loads(result.stdout)["services"]
+        player = services["player-service"]
+        self.assertEqual("https://collection-service:8443", player["environment"]["PLAYER_ONBOARDING_COLLECTION_ORIGIN"])
+        self.assertEqual("/run/tls/collection.pem", player["environment"]["PLAYER_ONBOARDING_COLLECTION_CERTIFICATE"])
+        self.assertEqual("/run/player-starter-auth/token", player["environment"]["PLAYER_ONBOARDING_COLLECTION_TOKEN_FILE"])
+        self.assertEqual("test-collection-account", player["environment"]["PLAYER_ONBOARDING_COLLECTION_SUBJECT"])
+        mount = next(mount for mount in player["volumes"] if mount["target"] == "/run/player-starter-auth")
+        self.assertEqual("/test/rotating-player-secret", mount["source"])
+        self.assertTrue(mount["read_only"])
+        self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+        for name in set(services) - {"player-service"}:
+            self.assertEqual(self.services[name], services[name])
+
+        for missing in ("PLAYER_STARTER_TOKEN_DIRECTORY", "PLAYER_ONBOARDING_COLLECTION_SUBJECT"):
+            with self.subTest(variable=missing):
+                missing_input = environment.copy()
+                del missing_input[missing]
+                result = subprocess.run([*command, "config", "--quiet"], cwd=ROOT, env=missing_input,
+                                        capture_output=True, text=True)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(missing, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
