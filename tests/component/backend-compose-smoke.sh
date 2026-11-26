@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'printf "Backend smoke assertion failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
 cd "$(dirname "$0")/../.."
 fixture=$(mktemp -d)
@@ -92,8 +93,11 @@ for service in player collection; do
   "${compose[@]}" exec -T "$service-service" sh -ec '
     test "$(id -u):$(id -g)" = 10001:10001
     test -r /run/tls/server.key
-    nslookup "$1" >/dev/null
-    ! nslookup "$2" >/dev/null 2>&1
+    nslookup -type=A "$1"
+    if nslookup -type=A "$2"; then
+      echo "Unexpected DNS access to $2" >&2
+      exit 1
+    fi
   ' sh "$service-postgres" "$peer-postgres"
   database=$("${compose[@]}" ps -q "$service-postgres")
   test "$(docker inspect --format '{{.State.Health.Status}}' "$database")" = healthy
