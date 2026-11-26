@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+fixture=$(mktemp -d)
+project="backend-smoke-$(openssl rand -hex 6)"
+compose=(docker compose --project-name "$project" --env-file "$fixture/smoke.env"
+  -f compose.yaml -f compose.backend.yaml -f "$fixture/probe.yaml")
+
+cleanup() {
+  "${compose[@]}" down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+  docker image rm "$project-player:local" "$project-collection:local" >/dev/null 2>&1 || true
+  rm -rf "$fixture"
+}
+trap cleanup EXIT
+
+umask 077
+cat .env.example .env.backend.example | grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION)_TLS_.*_FILE)=' > "$fixture/smoke.env"
+for service in player collection; do
+  prefix=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$service-service" \
+    -addext "subjectAltName=DNS:$service-service" \
+    -keyout "$fixture/$service.key" -out "$fixture/$service.pem" 2>/dev/null
+  sudo chown 10001:10001 "$fixture/$service.key"
+  chmod 644 "$fixture/$service.pem"
+  {
+    printf '%s_TLS_CERTIFICATE_FILE=%s/%s.pem\n' "$prefix" "$fixture" "$service"
+    printf '%s_TLS_PRIVATE_KEY_FILE=%s/%s.key\n' "$prefix" "$fixture" "$service"
+    for role in ADMIN MIGRATION RUNTIME; do
+      printf '%s_DB_%s_PASSWORD=%s\n' "$prefix" "$role" "$(openssl rand -hex 24)"
+    done
+  } >> "$fixture/smoke.env"
+done
+
+cat > "$fixture/probe.yaml" <<EOF_PROBE
+services:
+  player-service:
+    image: $project-player:local
+    ports: ["127.0.0.1::8443"]
+  player-migrator:
+    image: $project-player:local
+  collection-service:
+    image: $project-collection:local
+    ports: ["127.0.0.1::8443"]
+  collection-migrator:
+    image: $project-collection:local
+EOF_PROBE
+
+"${compose[@]}" config --quiet
+"${compose[@]}" up --build --wait --wait-timeout 180
+
+probe() {
+  local service=$1 trust=$2 endpoint=$3
+  local address port
+  address=$("${compose[@]}" port "$service-service" 8443)
+  port=${address##*:}
+  curl --silent --show-error --noproxy '*' --max-time 5 --cacert "$fixture/$trust.pem" \
+    --resolve "$service-service:$port:127.0.0.1" -o "$fixture/response.json" \
+    -w '%{http_code}' "https://$service-service:$port$endpoint"
+}
+
+database_query() {
+  "${compose[@]}" exec -T "$1-postgres" sh -ec '
+    PGPASSWORD="$POSTGRES_PASSWORD" psql -XAtq -h 127.0.0.1 \
+      -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "$1"
+  ' sh "$2"
+}
+
+for service in player collection; do
+  if [[ "$service" == player ]]; then peer=collection; else peer=player; fi
+  container=$("${compose[@]}" ps -a -q "$service-migrator")
+  test "$(docker inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$container")" = exited:0
+  "${compose[@]}" exec -T "$service-service" sh -ec '
+    test "$(id -u):$(id -g)" = 10001:10001
+    test -r /run/tls/server.key
+    nslookup "$1" >/dev/null
+    ! nslookup "$2" >/dev/null 2>&1
+  ' sh "$service-postgres" "$peer-postgres"
+  database=$("${compose[@]}" ps -q "$service-postgres")
+  test "$(docker inspect --format '{{len .HostConfig.PortBindings}}' "$database")" = 0
+  test "$(database_query "$service" "SELECT count(*) > 0 FROM ${service}_service.flyway_schema_history WHERE success")" = t
+  "${compose[@]}" exec -T "$service-postgres" sh -ec '
+    if [ "$1" = player ]; then
+      user=$PLAYER_DB_RUNTIME_USER password=$PLAYER_DB_RUNTIME_PASSWORD
+    else
+      user=$COLLECTION_DB_RUNTIME_USER password=$COLLECTION_DB_RUNTIME_PASSWORD
+    fi
+    export PGPASSWORD="$password"
+    psql -XAtq -h 127.0.0.1 -U "$user" -d "$POSTGRES_DB" -c "SELECT 1" | grep -qx 1
+    if psql -XAtq -h 127.0.0.1 -U "$user" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+      -c "CREATE TABLE ${1}_service.backend_smoke_forbidden (id int)" > /tmp/backend-smoke-ddl 2>&1; then
+      exit 1
+    fi
+    grep -q "permission denied" /tmp/backend-smoke-ddl
+  ' sh "$service"
+done
+
+test "$(probe player player /api/v1/players/me/state)" = 401
+test "$(probe collection collection /api/v1/health)" = 200
+jq -e '.status == "UP"' "$fixture/response.json"
+wrong_ca_status=0
+probe collection player /api/v1/health || wrong_ca_status=$?
+test "$wrong_ca_status" = 60
+
+species_before=$(database_query collection 'SELECT count(*) FROM collection_service.species')
+test "$species_before" -gt 0
+"${compose[@]}" restart player-postgres collection-postgres
+for service in player collection; do
+  for attempt in {1..30}; do
+    if database_query "$service" "SELECT count(*) > 0 FROM ${service}_service.flyway_schema_history WHERE success" |
+      grep -qx t; then break; fi
+    sleep 1
+  done
+  test "$(database_query "$service" "SELECT count(*) > 0 FROM ${service}_service.flyway_schema_history WHERE success")" = t
+done
+test "$(database_query collection 'SELECT count(*) FROM collection_service.species')" = "$species_before"
+
+collection_address=$("${compose[@]}" port collection-service 8443)
+collection_port=${collection_address##*:}
+"${compose[@]}" stop collection-service
+if curl --silent --noproxy '*' --max-time 3 --cacert "$fixture/collection.pem" \
+  --resolve "collection-service:$collection_port:127.0.0.1" \
+  "https://collection-service:$collection_port/api/v1/health"; then
+  echo "Collection unexpectedly responded while stopped" >&2
+  exit 1
+fi
+test "$(probe player player /api/v1/players/me/state)" = 401
+"${compose[@]}" up --wait --wait-timeout 90 collection-service
+test "$(probe collection collection /api/v1/health)" = 200
+
+echo "Backend Compose smoke passed"

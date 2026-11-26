@@ -82,19 +82,43 @@ docker compose down
 
 ## Current stack and limitations
 
-- Only a Player database migrator, Player Service, and PostgreSQL are present; the stack does not provide the required complete-backend startup.
-- In this Codespace, an isolated Compose run started PostgreSQL and reported it healthy, but the one-shot migrator timed out connecting and exited before Flyway V1. The dependent Player Service container was not created because it waits for successful migration. Separately, a minimal two-container TCP test on a fresh user bridge resolved its peer name but timed out, although the listener accepted loopback connections. The exact Docker host datapath cause is unconfirmed; successful app-to-database startup has not been verified here.
-- The API Gateway, Collection Service, Encounter Service, and frontend are not included.
-- HTTPS/TLS is not configured, PostgreSQL JDBC TLS is not enforced, and database volume encryption at rest is not configured.
-- No application host port is published, so there is no browser-facing application route in this scaffold.
-- The PostgreSQL image reference has a pinned digest, but this configuration alone does not establish that the digest was independently verified.
+The default Compose project still runs Player and its PostgreSQL database. The opt-in backend overlay adds the Collection foundation on main and switches both application listeners to HTTPS. Collection supports authenticated catalogue access. Starter allocation and the Collection outbound pin contract are still under review in [PR #34](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/pull/34) and [Issue #28](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/issues/28). Use the overlay for development and integration verification.
 
-All three Compose services are configured to run as non-root users: the Player Service and one-shot migrator use UID/GID 10001, and PostgreSQL uses its image-defined `postgres` user. Do not infer completion of requirements that this interim stack does not implement.
+### Start the Player and Collection foundation
+
+Use Docker Engine with Compose v2, OpenSSL, and an HTTPS OIDC issuer trusted by the application JVMs. Keep `.env`, `.env.backend` and private key material local. Copy `.env.example` to `.env` if needed, and copy `.env.backend.example` to `.env.backend`. Replace sample credentials with distinct generated passwords, set the issuer and JWKS inputs, and supply absolute host paths for each server's PEM certificate and private key. Collection issuer and JWKS settings take a host and path without the scheme because the overlay adds `https://`.
+
+For a development deployment, use a dedicated self-signed leaf per service with the matching DNS SAN, `player-service` or `collection-service`. Bind files must be readable by UID/GID `10001:10001` in the container. On Linux, make the key owned by UID 10001 with mode `0400` or `0600`, and protect the host directory and env files. The overlay mounts the files read-only. Mounting Collection's public leaf in Player also prepares the existing starter and reward pin settings. The overlay leaves those outbound clients disabled until their origins and service credential mounts can be configured against an approved provider.
+
+```sh
+backend() {
+  docker compose --env-file .env --env-file .env.backend \
+    -f compose.yaml -f compose.backend.yaml "$@"
+}
+backend config --quiet
+backend up --build --wait --wait-timeout 180
+backend ps -a
+backend logs --tail=100 player-migrator collection-migrator
+backend stop
+backend down
+```
+
+Each PostgreSQL instance has a private network and its own named volume. Each migrator waits for its database, runs once under its migration role, and gates its application on successful exit. Applications receive runtime credentials and join the shared backend network. Neither database nor application publishes a host port. PostgreSQL uses the image's `postgres` account. Applications and migrators run as UID/GID 10001 with read-only filesystems and dropped capabilities. JDBC uses the isolated database networks. Database TLS and volume encryption are future deployment work.
+
+Check that both migrators exited with code zero and both applications are healthy. Application probes verify each HTTPS listener with the mounted leaf and service hostname. A failed migrator blocks its application. Check database startup and migrator logs, and check that the PEM files exist, have the correct SAN, match their keys and are readable by UID 10001. PostgreSQL initialization SQL runs when the volume is first created. Changing an env password afterward requires rotating the corresponding database role as well. `backend down` preserves both volumes. Use `backend down --volumes` only for disposable data.
+
+The existing Player configuration test command above also validates the backend overlay. On a disposable Linux Docker host with Compose v2, OpenSSL, curl, jq and sudo, run `bash tests/component/backend-compose-smoke.sh` for actual container verification. The script generates its own credentials and TLS material, publishes temporary loopback app ports, and checks migration, HTTPS, wrong trust, database isolation, persistence and recovery. It uses an isolated Compose project and removes its containers and volumes when finished.
+
+### Integration points
+
+- **Encounter:** Add its verified image, one-shot migrator and private PostgreSQL network and volume once Kumar's implementation lands. Attach the application to the backend network after its contracts are reviewed.
+- **Gateway and Keycloak:** Gateway will be the external HTTPS entry point. Route only reviewed public APIs and connect Gateway to the backend network. Run Keycloak with its own private database network. Agree on issuer, JWKS, service audiences and exact per-origin certificate pins before enabling backend calls. Collection currently uses normal JVM HTTPS trust for its JWKS connection. The proposed pin inputs and rotation procedure remain pending in #28.
+- **Vue:** Configure the browser client with Gateway's public HTTPS URL and approved login flow once those contracts land.
 
 ### Repository structure
 
 - `services/player-service/`: Player Service Spring Boot application, Maven wrapper, database migration, and tests.
-- `services/collection-service/` and `services/encounter-service/`: reserved service areas; they are not implemented in the current stack.
+- `services/collection-service/`: Collection service foundation, catalogue and migrations.
 - `gateway/`: API Gateway area; no Gateway is included in the current stack.
 - `frontend/`: frontend area; no frontend is included in the current stack.
 - `infrastructure/`: PostgreSQL initialization SQL. Certificate and Keycloak configuration are not included yet.
@@ -102,6 +126,7 @@ All three Compose services are configured to run as non-root users: the Player S
 - `docs/api/`: the Player Service OpenAPI specification. Architecture, completed-backlog, and testing documentation are not included yet. The local recovery workspace also contains professor source documents and an internal traceability record; neither is part of the initial publication. The professor documents remain excluded until redistribution permission is confirmed.
 - `docs/team-handover.md`: team-facing status, architecture ownership, collaboration workflow, and proposed work split.
 - `compose.yaml`: current local Player Service and PostgreSQL Compose configuration.
+- `compose.backend.yaml`: opt-in Player and Collection foundation overlay.
 
 ### Proposed team workflow
 
