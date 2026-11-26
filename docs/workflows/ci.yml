@@ -15,6 +15,115 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runtime-image:
+    name: ${{ matrix.target }} runtime image scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [player-service, collection-service, gate-fixture]
+    env:
+      IMAGE_REF: monster-tamers/${{ matrix.target }}:${{ github.sha }}
+    steps:
+      - name: Check out source
+        if: matrix.target != 'gate-fixture'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build runtime image
+        id: runtime-build
+        if: matrix.target != 'gate-fixture'
+        working-directory: services/${{ matrix.target }}
+        run: |
+          docker build --tag "$IMAGE_REF" .
+          docker image inspect --format 'Image ID {{.Id}}' "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build disposable gate fixtures
+        if: matrix.target == 'gate-fixture'
+        run: |
+          fixture_dir=$(mktemp -d)
+          cd "$fixture_dir"
+          printf 'scan fixture\n' > fixture.txt
+          printf 'FROM scratch\nCOPY fixture.txt /fixture.txt\n' | docker build -f - --tag "$IMAGE_REF-clean" .
+          curl --fail --silent --show-error --retry 3 --max-time 60 \
+            https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.14.1/log4j-core-2.14.1.jar \
+            --output log4j-core-2.14.1.jar
+          printf '%s  %s\n' ade7402a70667a727635d5c4c29495f4ff96f061f12539763f6f123973b465b0 log4j-core-2.14.1.jar | sha256sum --check
+          printf 'FROM scratch\nCOPY log4j-core-2.14.1.jar /log4j-core-2.14.1.jar\n' | docker build -f - --tag "$IMAGE_REF" .
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@ff1b8b060f23b650436d419b5e13f67f5d4c3087 # v0.2.2
+        with:
+          version: v0.76.2
+          cache: false
+
+      - name: Apply runtime vulnerability gate
+        shell: bash
+        env:
+          SCAN_TARGET: ${{ matrix.target }}
+        run: |
+          scan_options=(--image-src docker --scanners vuln --severity HIGH,CRITICAL --format json --exit-code 42)
+          if [[ "$SCAN_TARGET" != gate-fixture ]]; then
+            status=0
+            trivy image "${scan_options[@]}" --output runtime-trivy.json "$IMAGE_REF" || status=$?
+            if [[ "$status" == 42 ]]; then
+              jq -r '.Results[]?.Vulnerabilities[]? |
+                [.Severity, .VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // "")] |
+                @tsv' runtime-trivy.json
+            fi
+            exit "$status"
+          fi
+
+          trivy image "${scan_options[@]}" --output clean-trivy.json "$IMAGE_REF-clean"
+          jq -e '[.Results[]?.Vulnerabilities[]?] | length == 0' clean-trivy.json
+
+          status=0
+          trivy image "${scan_options[@]}" --output runtime-trivy.json "$IMAGE_REF" || status=$?
+          if [[ "$status" != 42 ]]; then
+            echo "Expected Trivy vulnerability exit 42, got $status" >&2
+            exit 1
+          fi
+          jq -e 'any(.Results[]?.Vulnerabilities[]?;
+            .VulnerabilityID == "CVE-2021-44228" and
+            (.Severity == "HIGH" or .Severity == "CRITICAL"))' runtime-trivy.json
+          echo "Clean fixture passed and vulnerable fixture was rejected (CVE-2021-44228)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload runtime scan report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.target }}-runtime-scan
+          path: |
+            runtime-trivy.json
+            clean-trivy.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Verify non-root runtime and HTTPS startup
+        if: "!cancelled() && steps.runtime-build.outcome == 'success'"
+        shell: bash
+        env:
+          SMOKE_SERVICE: ${{ matrix.target }}
+        run: bash tests/component/runtime-image-smoke.sh
+
+  collection-service:
+    name: Collection Service checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Collection Maven tests and SpotBugs
+        working-directory: services/collection-service
+        run: sh ./mvnw -B clean verify spotbugs:check
+
   player-service:
     name: Player Service checks
     runs-on: ubuntu-24.04
