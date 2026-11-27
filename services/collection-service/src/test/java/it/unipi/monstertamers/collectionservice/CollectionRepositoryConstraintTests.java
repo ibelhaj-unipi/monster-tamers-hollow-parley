@@ -245,12 +245,51 @@ class CollectionRepositoryConstraintTests {
 			gate.countDown();
 			var firstResult = first.get(20, TimeUnit.SECONDS);
 			var secondResult = second.get(20, TimeUnit.SECONDS);
-			assertThat(firstResult.receipt().receiptId()).isEqualTo(secondResult.receipt().receiptId());
+			assertThat(firstResult.receipt()).isEqualTo(secondResult.receipt());
+			var persistedReceipt = starterGrantReceiptRepository.findByPlayerId(playerId).orElseThrow();
+			assertThat(firstResult.receipt()).isEqualTo(StarterGrantDtos.Receipt.from(persistedReceipt));
+			assertThat(firstResult.receipt().committedAt().getNano() % 1_000).isZero();
 			assertThat(java.util.List.of(firstResult.created(), secondResult.created())).containsExactlyInAnyOrder(true, false);
 		}
 		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);
 		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isPresent()
 				.get().extracting(receipt -> receipt.getGrantId()).isEqualTo(grantId);
+	}
+
+	@Test
+	void retryAfterLostAcknowledgementReturnsThePersistedReceiptWithoutPlayer() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		UUID grantId = UUID.randomUUID();
+		String body = "{\"grantId\":\"" + grantId + "\",\"rulesVersion\":\"v1.0\","
+				+ "\"starterPolicyDigest\":\"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586\"}";
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenReturn(new OnboardingSource(playerId, grantId,
+				"v1.0", "74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586", true, true));
+
+		var firstResponse = mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+				.with(SecurityMockMvcRequestPostProcessors.jwt()
+						.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+								.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+						.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isCreated()).andReturn();
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenThrow(
+				new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE));
+		var replayResponse = mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+				.with(SecurityMockMvcRequestPostProcessors.jwt()
+						.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+								.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+						.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isOk()).andReturn();
+		assertThat(replayResponse.getResponse().getContentAsString())
+				.isEqualTo(firstResponse.getResponse().getContentAsString());
+		var persistedReceipt = starterGrantReceiptRepository.findByPlayerId(playerId).orElseThrow();
+		assertThat(replayResponse.getResponse().getContentAsString())
+				.contains(persistedReceipt.getCommittedAt().toString());
+		assertThat(persistedReceipt.getCommittedAt().getNano() % 1_000).isZero();
+		org.mockito.Mockito.verify(onboardingSourceClient, org.mockito.Mockito.times(1)).read(playerId);
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isPresent();
 	}
 
 	@Test
