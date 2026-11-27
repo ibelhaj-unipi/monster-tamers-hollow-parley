@@ -8,6 +8,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
@@ -26,15 +27,12 @@ public class PlayerOnboardingSourceClient implements OnboardingSourceClient {
 	private final String clientId;
 	private final String clientSecret;
 
+	@Autowired
 	public PlayerOnboardingSourceClient(
 			@Value("${collection.player.onboarding-uri}") URI onboardingBaseUri,
 			@Value("${collection.player.token-uri}") URI tokenUri,
 			@Value("${collection.player.client-id}") String clientId,
-			@Value("${collection.player.client-secret}") String clientSecret) {
-		this(onboardingBaseUri, tokenUri, clientId, clientSecret, RestClient.create());
-	}
-
-	PlayerOnboardingSourceClient(URI onboardingBaseUri, URI tokenUri, String clientId, String clientSecret,
+			@Value("${collection.player.client-secret}") String clientSecret,
 			RestClient client) {
 		this.onboardingBaseUri = requireHttps(onboardingBaseUri);
 		this.tokenUri = requireHttps(tokenUri);

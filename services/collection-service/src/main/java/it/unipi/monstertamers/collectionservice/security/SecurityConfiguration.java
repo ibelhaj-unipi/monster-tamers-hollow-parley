@@ -25,6 +25,7 @@ import org.springframework.security.authorization.AuthorizationDecision;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 
 import it.unipi.monstertamers.collectionservice.api.ApiErrorWriter;
 
@@ -60,11 +61,15 @@ public class SecurityConfiguration {
 							Jwt token = jwtAuthentication.getToken();
 							var audiences = token.getAudience();
 							boolean allowed = context.getRequest().isSecure()
+									&& !publicAudience.isBlank()
 									&& !internalAudience.isBlank()
+									&& !internalAudience.equals(publicAudience)
+									&& !expectedAzp.isBlank() && !expectedSubject.isBlank()
 									&& audiences != null && audiences.contains(publicAudience)
 									&& audiences.contains(internalAudience)
 									&& expectedAzp.equals(token.getClaimAsString("azp"))
 									&& expectedSubject.equals(token.getSubject())
+									&& hasExactStarterScope(token)
 									&& jwtAuthentication.getAuthorities().stream()
 										.anyMatch(authority -> authority.getAuthority().equals("SCOPE_collection:starter-grant:write"));
 							return new AuthorizationDecision(allowed);
@@ -84,6 +89,19 @@ public class SecurityConfiguration {
 							return authenticationConverter.convert(token);
 						})))
 				.build();
+	}
+
+	static boolean hasExactStarterScope(Jwt token) {
+		Object scope = token.getClaims().get("scope");
+		if (scope == null) scope = token.getClaims().get("scp");
+		if (scope instanceof String scopeText) {
+			String trimmed = scopeText.trim();
+			return trimmed.equals("collection:starter-grant:write");
+		}
+		if (scope instanceof Collection<?> scopes) {
+			return scopes.size() == 1 && scopes.contains("collection:starter-grant:write");
+		}
+		return false;
 	}
 
 	@Bean

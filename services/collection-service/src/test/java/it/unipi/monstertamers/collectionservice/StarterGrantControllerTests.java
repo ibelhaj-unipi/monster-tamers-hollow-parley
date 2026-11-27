@@ -1,6 +1,7 @@
 package it.unipi.monstertamers.collectionservice;
 
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -70,9 +71,32 @@ class StarterGrantControllerTests {
 		mockMvc.perform(put("/internal/v1/players/" + PLAYER_ID + "/starter-grant").secure(true)
 					.with(jwt()).contentType(MediaType.APPLICATION_JSON).content(requestJson()))
 				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		mockMvc.perform(put("/internal/v1/players/" + PLAYER_ID + "/starter-grant").secure(true)
+					.with(jwt().jwt(token -> token.subject("service-account-player-service")
+							.claim("azp", "player-service").claim("scope", "collection:starter-grant:write player:profile:read")
+							.audience(List.of("collection-test", "service-internal")))
+						.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+					.contentType(MediaType.APPLICATION_JSON).content(requestJson()))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		mockMvc.perform(put("/internal/v1/players/" + PLAYER_ID + "/starter-grant")
+					.with(authorizedPlayerService()).contentType(MediaType.APPLICATION_JSON).content(requestJson()))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		mockMvc.perform(put("/internal/v1/players/" + PLAYER_ID + "/starter-grant").secure(true)
+					.with(serviceToken("wrong-client", "service-account-player-service", List.of("collection-test", "service-internal"), "collection:starter-grant:write"))
+					.contentType(MediaType.APPLICATION_JSON).content(requestJson()))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		mockMvc.perform(put("/internal/v1/players/" + PLAYER_ID + "/starter-grant").secure(true)
+					.with(serviceToken("player-service", "wrong-service-account", List.of("collection-test", "service-internal"), "collection:starter-grant:write"))
+					.contentType(MediaType.APPLICATION_JSON).content(requestJson()))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		mockMvc.perform(put("/internal/v1/players/" + PLAYER_ID + "/starter-grant").secure(true)
+					.with(serviceToken("player-service", "service-account-player-service", List.of("collection-test"), "collection:starter-grant:write"))
+					.contentType(MediaType.APPLICATION_JSON).content(requestJson()))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
 		mockMvc.perform(put("/internal/v1/players/" + PLAYER_ID + "/starter-grant")
 					.contentType(MediaType.APPLICATION_JSON).content(requestJson()))
 				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+		verifyNoInteractions(grants);
 	}
 
 	@Test
@@ -84,8 +108,13 @@ class StarterGrantControllerTests {
 	}
 
 	private static org.springframework.test.web.servlet.request.RequestPostProcessor authorizedPlayerService() {
-		return jwt().jwt(token -> token.subject("service-account-player-service")
-				.claim("azp", "player-service").audience(List.of("collection-test", "service-internal")))
+		return serviceToken("player-service", "service-account-player-service", List.of("collection-test", "service-internal"),
+				"collection:starter-grant:write");
+	}
+
+	private static org.springframework.test.web.servlet.request.RequestPostProcessor serviceToken(String azp, String subject,
+			List<String> audiences, String scope) {
+		return jwt().jwt(token -> token.subject(subject).claim("azp", azp).claim("scope", scope).audience(audiences))
 				.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write"));
 	}
 
