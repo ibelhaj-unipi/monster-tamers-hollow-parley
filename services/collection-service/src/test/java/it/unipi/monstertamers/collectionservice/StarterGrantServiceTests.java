@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,6 +58,23 @@ class StarterGrantServiceTests {
 
 		assertThatThrownBy(() -> service.grant(PLAYER_ID, REQUEST)).isInstanceOf(ResponseStatusException.class);
 		verify(writer, never()).create(PLAYER_ID, REQUEST);
+	}
+
+	@Test
+	void missingPlayerSourceReturnsForbiddenWithoutPersistingAReceiptOrGrant() {
+		StarterGrantReceiptRepository receipts = mock(StarterGrantReceiptRepository.class);
+		OnboardingSourceClient source = mock(OnboardingSourceClient.class);
+		StarterGrantWriter writer = mock(StarterGrantWriter.class);
+		when(receipts.findByPlayerId(PLAYER_ID)).thenReturn(Optional.empty());
+		when(source.read(PLAYER_ID)).thenThrow(new ResponseStatusException(
+				org.springframework.http.HttpStatus.FORBIDDEN, "Player onboarding source does not authorize this grant"));
+		StarterGrantService service = new StarterGrantService(receipts, source, writer);
+
+		assertThatThrownBy(() -> service.grant(PLAYER_ID, REQUEST))
+				.isInstanceOfSatisfying(ResponseStatusException.class,
+						exception -> assertThat(exception.getStatusCode()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN));
+		verify(writer, never()).create(PLAYER_ID, REQUEST);
+		verify(receipts, never()).save(any());
 	}
 
 	@Test

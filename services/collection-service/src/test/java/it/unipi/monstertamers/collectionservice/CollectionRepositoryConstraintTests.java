@@ -16,6 +16,14 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -42,6 +50,7 @@ import it.unipi.monstertamers.collectionservice.collection.StarterGrantService;
 import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptRepository;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 @Testcontainers
 class CollectionRepositoryConstraintTests {
 
@@ -81,6 +90,9 @@ class CollectionRepositoryConstraintTests {
 	@Autowired
 	private StarterGrantReceiptRepository starterGrantReceiptRepository;
 
+	@Autowired
+	private MockMvc mockMvc;
+
 	@MockitoBean
 	private OnboardingSourceClient onboardingSourceClient;
 
@@ -89,6 +101,9 @@ class CollectionRepositoryConstraintTests {
 		registry.add("COLLECTION_OIDC_ISSUER", () -> "https://identity.example.test/collection-service-test");
 		registry.add("COLLECTION_OIDC_JWK_SET_URI", () -> "https://identity.example.test/jwks");
 		registry.add("COLLECTION_OIDC_AUDIENCE", () -> "collection-service-test");
+		registry.add("collection.security.internal-audience", () -> "service-internal-test");
+		registry.add("collection.security.starter-caller-azp", () -> "player-service-test");
+		registry.add("collection.security.starter-caller-sub", () -> "service-account-player-test");
 		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
 		registry.add("spring.datasource.username", () -> RUNTIME_USER);
 		registry.add("spring.datasource.password", () -> RUNTIME_PASSWORD);
@@ -99,6 +114,27 @@ class CollectionRepositoryConstraintTests {
 		registry.add("spring.flyway.default-schema", () -> "collection_service");
 		registry.add("spring.flyway.schemas", () -> "collection_service");
 		registry.add("spring.flyway.placeholders.runtime-role", () -> RUNTIME_USER);
+	}
+
+	@Test
+	void missingPlayerOnboardingSourceIsForbiddenThroughProviderAndPersistsNothing() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenThrow(
+				new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,
+						"Player onboarding source does not authorize this grant"));
+		String body = "{\"grantId\":\"50000000-0000-4000-8000-000000000001\",\"rulesVersion\":\"v1.0\","
+				+ "\"starterPolicyDigest\":\"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586\"}";
+
+		mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+					.with(SecurityMockMvcRequestPostProcessors.jwt()
+							.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+									.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+							.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+					.contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isEmpty();
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).isEmpty();
 	}
 
 	@Test
