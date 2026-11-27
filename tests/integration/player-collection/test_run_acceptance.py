@@ -104,6 +104,13 @@ class AcceptanceRunnerTests(unittest.TestCase):
         self.assertEqual(runner.gate_exit(runner.parse_cases(surefire_report()), 0), 0)
         self.assertEqual(runner.gate_exit(runner.parse_cases(surefire_report()), 137), 2)
 
+    def test_suffixed_suite_accepts_unsuffixed_surefire_test_classes(self):
+        suite = ET.fromstring(surefire_report())
+        for case in suite.findall("testcase"):
+            case.set("classname", runner.SUITE)
+            case.set("name", case.get("name").replace(runner.SUITE + "$", ""))
+        self.assertEqual(runner.counts(runner.parse_cases(ET.tostring(suite)))["passed"], 13)
+
     def test_failed_acceptance_exits_nonzero_and_writes_only_sanitized_evidence(self):
         failure = "missingSourceIsForbiddenAndMismatchedSourceCannotAllocate"
 

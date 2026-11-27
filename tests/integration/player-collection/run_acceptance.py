@@ -129,7 +129,7 @@ def parse_cases(raw):
         issuer = ISSUER_XML_NAME.fullmatch(name)
         if issuer:
             name = f"{ISSUER_TEST}[{ISSUER_VARIANTS[int(issuer.group(1)) - 1]}]"
-        if node.get("classname") != REPORT_SUITE or name not in CASES or name in seen:
+        if node.get("classname") not in (SUITE, REPORT_SUITE) or name not in CASES or name in seen:
             raise RunnerError("Acceptance XML contains unexpected or duplicate test cases.")
         failure = node.find("failure")
         error = node.find("error")
