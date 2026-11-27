@@ -40,6 +40,34 @@ class PersonalCollectionServiceTests {
 		verify(repository).findByIdAndPlayerId(MONSTER_ID, PLAYER_TWO);
 	}
 
+	@Test
+	void changesNicknameWithAnOwnedVersionedColumnUpdate() {
+		OwnedMonsterRepository repository = mock(OwnedMonsterRepository.class);
+		PersonalCollectionService service = new PersonalCollectionService(repository);
+		OwnedMonster monster = monster();
+		when(repository.findByIdAndPlayerId(MONSTER_ID, PLAYER_ONE)).thenReturn(Optional.of(monster));
+		when(repository.updateNicknameByIdAndPlayerIdAndEntryVersion(MONSTER_ID, PLAYER_ONE, 0, "Riverlight"))
+				.thenReturn(1);
+
+		service.changeNickname(PLAYER_ONE, MONSTER_ID, "  Riverlight  ");
+
+		verify(repository).updateNicknameByIdAndPlayerIdAndEntryVersion(MONSTER_ID, PLAYER_ONE, 0, "Riverlight");
+		verify(repository, org.mockito.Mockito.times(2)).findByIdAndPlayerId(MONSTER_ID, PLAYER_ONE);
+	}
+
+	@Test
+	void rejectsNicknameUpdateWhenTheOwnedRowVersionChanged() {
+		OwnedMonsterRepository repository = mock(OwnedMonsterRepository.class);
+		PersonalCollectionService service = new PersonalCollectionService(repository);
+		when(repository.findByIdAndPlayerId(MONSTER_ID, PLAYER_ONE)).thenReturn(Optional.of(monster()));
+		when(repository.updateNicknameByIdAndPlayerIdAndEntryVersion(MONSTER_ID, PLAYER_ONE, 0, "Riverlight"))
+				.thenReturn(0);
+
+		assertThatThrownBy(() -> service.changeNickname(PLAYER_ONE, MONSTER_ID, "Riverlight"))
+				.isInstanceOf(ResponseStatusException.class)
+				.satisfies(exception -> assertThat(((ResponseStatusException) exception).getStatusCode().value()).isEqualTo(409));
+	}
+
 	private static OwnedMonster monster() {
 		Species species = mock(Species.class);
 		when(species.getId()).thenReturn(SPECIES_ID);

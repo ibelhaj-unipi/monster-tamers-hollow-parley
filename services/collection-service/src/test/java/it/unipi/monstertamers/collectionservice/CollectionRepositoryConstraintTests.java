@@ -45,6 +45,7 @@ import it.unipi.monstertamers.collectionservice.persistence.TeamMemberRepository
 import it.unipi.monstertamers.collectionservice.persistence.TeamRepository;
 import it.unipi.monstertamers.collectionservice.collection.OnboardingSource;
 import it.unipi.monstertamers.collectionservice.collection.OnboardingSourceClient;
+import it.unipi.monstertamers.collectionservice.collection.PersonalCollectionService;
 import it.unipi.monstertamers.collectionservice.collection.StarterGrantDtos;
 import it.unipi.monstertamers.collectionservice.collection.StarterGrantService;
 import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptRepository;
@@ -89,6 +90,9 @@ class CollectionRepositoryConstraintTests {
 
 	@Autowired
 	private StarterGrantReceiptRepository starterGrantReceiptRepository;
+
+	@Autowired
+	private PersonalCollectionService personalCollectionService;
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -194,13 +198,12 @@ class CollectionRepositoryConstraintTests {
 	@Test
 	void runtimeCanUpdateNicknameButCannotUpdateBond() {
 		OwnedMonster monster = saveOwned(owned(UUID.randomUUID(), mossgrum(), null));
-		transactions.executeWithoutResult(status -> {
-			OwnedMonster managed = ownedMonsterRepository.findById(monster.getId()).orElseThrow();
-			managed.changeNickname("Riverlight");
-			ownedMonsterRepository.flush();
-		});
-		assertThat(ownedMonsterRepository.findById(monster.getId()).orElseThrow().getNickname()).isEqualTo("Riverlight");
-		assertThat(ownedMonsterRepository.findById(monster.getId()).orElseThrow().getBond()).isEqualTo(1);
+		transactions.executeWithoutResult(status -> personalCollectionService.changeNickname(
+				monster.getPlayerId(), monster.getId(), "Riverlight"));
+		OwnedMonster updated = ownedMonsterRepository.findById(monster.getId()).orElseThrow();
+		assertThat(updated.getNickname()).isEqualTo("Riverlight");
+		assertThat(updated.getBond()).isEqualTo(1);
+		assertThat(updated.getEntryVersion()).isEqualTo(1);
 		try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME_USER, RUNTIME_PASSWORD);
 				PreparedStatement statement = connection.prepareStatement(
 						"UPDATE collection_service.owned_monster SET bond = 5 WHERE id = ?")) {

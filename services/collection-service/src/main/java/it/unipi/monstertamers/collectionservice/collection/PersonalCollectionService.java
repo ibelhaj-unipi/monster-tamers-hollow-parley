@@ -33,8 +33,13 @@ public class PersonalCollectionService {
 	@Transactional
 	public PersonalCollectionDtos.MonsterView changeNickname(UUID playerId, UUID monsterId, String nickname) {
 		OwnedMonster monster = ownedMonster(playerId, monsterId);
-		monster.changeNickname(NicknamePolicy.sanitize(nickname));
-		return view(monster);
+		String sanitizedNickname = NicknamePolicy.sanitize(nickname);
+		int updatedRows = monsters.updateNicknameByIdAndPlayerIdAndEntryVersion(monsterId, playerId,
+				monster.getEntryVersion(), sanitizedNickname);
+		if (updatedRows != 1) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "The monster changed while its nickname was being updated");
+		}
+		return view(ownedMonster(playerId, monsterId));
 	}
 
 	private OwnedMonster ownedMonster(UUID playerId, UUID monsterId) {
