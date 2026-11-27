@@ -59,7 +59,8 @@ class PersonalCollectionServiceTests {
 	void rejectsNicknameUpdateWhenTheOwnedRowVersionChanged() {
 		OwnedMonsterRepository repository = mock(OwnedMonsterRepository.class);
 		PersonalCollectionService service = new PersonalCollectionService(repository);
-		when(repository.findByIdAndPlayerId(MONSTER_ID, PLAYER_ONE)).thenReturn(Optional.of(monster()));
+		OwnedMonster monster = monster();
+		when(repository.findByIdAndPlayerId(MONSTER_ID, PLAYER_ONE)).thenReturn(Optional.of(monster));
 		when(repository.updateNicknameByIdAndPlayerIdAndEntryVersion(MONSTER_ID, PLAYER_ONE, 0, "Riverlight"))
 				.thenReturn(0);
 
