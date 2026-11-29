@@ -8,7 +8,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyStore;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.Map;
@@ -18,9 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManagerFactory;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 import org.junit.jupiter.api.AfterAll;
@@ -38,6 +35,7 @@ import tools.jackson.databind.ObjectMapper;
 class CollectionReceiptHttpsTests {
     private static Path temporary;
     private static Path token;
+    private static Path certificate;
     private static SSLContext previous;
     private static SSLContext trusted;
     private static HttpsServer server;
@@ -53,20 +51,9 @@ class CollectionReceiptHttpsTests {
         temporary = Files.createTempDirectory("collection-https-");
         Files.setPosixFilePermissions(temporary, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
         token = temporary.resolve("token");
-        String password = UUID.randomUUID().toString();
-        Path store = temporary.resolve("tls.p12");
-        var process = new ProcessBuilder("keytool", "-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-keysize", "2048",
-                "-validity", "1", "-dname", "CN=localhost", "-ext", "SAN=dns:localhost,ip:127.0.0.1", "-storetype", "PKCS12",
-                "-keystore", store.toString(), "-storepass", password)
-                .redirectErrorStream(true).redirectOutput(temporary.resolve("keytool.log").toFile()).start();
-        try { assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue(); assertThat(process.exitValue()).isZero(); }
-        finally { if (process.isAlive()) process.destroyForcibly(); }
-        KeyStore keys = KeyStore.getInstance("PKCS12");
-        try (var input = Files.newInputStream(store)) { keys.load(input, password.toCharArray()); }
-        var keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        keyManagers.init(keys, password.toCharArray());
-        var trustManagers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); trustManagers.init(keys);
-        trusted = SSLContext.getInstance("TLS"); trusted.init(keyManagers.getKeyManagers(), trustManagers.getTrustManagers(), null);
+        var fixture = OnboardingTlsFixture.create(temporary, "tls", "dns:localhost,ip:127.0.0.1");
+        certificate = fixture.certificate();
+        trusted = fixture.context();
         previous = SSLContext.getDefault(); SSLContext.setDefault(trusted);
         server = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(trusted)); executor = Executors.newCachedThreadPool(); server.setExecutor(executor);
@@ -114,7 +101,7 @@ class CollectionReceiptHttpsTests {
     @Test
     void rejectsHttpAndCallerControlledOriginPaths() {
         for (String value : new String[]{"http://127.0.0.1:1", origin() + "/other", origin() + "?url=https://other", "https://user@127.0.0.1"})
-            unavailable(() -> client(URI.create(value)).fetch(UUID.randomUUID()));
+            assertThatThrownBy(() -> client(URI.create(value))).isInstanceOf(IllegalArgumentException.class);
         assertThat(calls.get()).isZero();
     }
 
@@ -125,10 +112,25 @@ class CollectionReceiptHttpsTests {
     }
 
     @Test
-    void rejectsUntrustedTlsCertificate() {
-        response.set(new Response(200, "{}", null, false)); SSLContext.setDefault(previous);
-        try { unavailable(() -> client(origin()).fetch(UUID.randomUUID())); }
-        finally { SSLContext.setDefault(trusted); }
+    void rejectsUnexpectedTlsLeafEvenWhenJvmTrustsIt() throws Exception {
+        var other = OnboardingTlsFixture.create(temporary, "other", "dns:localhost,ip:127.0.0.1");
+        response.set(new Response(200, "{}", null, false));
+        unavailable(() -> client(origin(), other.certificate()).fetch(UUID.randomUUID()));
+        assertThat(calls.get()).isZero();
+    }
+
+    @Test
+    void rejectsMissingUnreadableAndExpiredPinsAtConstruction() throws Exception {
+        var expired = OnboardingTlsFixture.create(temporary, "expired", "dns:localhost,ip:127.0.0.1", "-startdate", "-3d");
+        for (Path pin : new Path[]{null, temporary.resolve("missing.pem"), expired.certificate()}) {
+            assertThatThrownBy(() -> client(origin(), pin)).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(calls.get()).isZero();
+    }
+
+    @Test
+    void disabledReceiptClientFailsWithoutCallingCollection() {
+        unavailable(() -> client(null, null).fetch(UUID.randomUUID()));
         assertThat(calls.get()).isZero();
     }
 
@@ -169,7 +171,10 @@ class CollectionReceiptHttpsTests {
                 UUID.randomUUID(), "NEW_SPECIES", null, 1,
                 new CollectionReceipt.BonusEntitlement(UUID.randomUUID(), "NONE", "0"), "collection", "2026-11-10T00:00:00Z");
     }
-    private static CollectionReceiptClient client(URI origin) { return new CollectionReceiptClient(new RewardSettings("rules", "policy", "internal", "encounter", "subject", origin, token)); }
+    private static CollectionReceiptClient client(URI origin) { return client(origin, certificate); }
+    private static CollectionReceiptClient client(URI origin, Path pin) {
+        return new CollectionReceiptClient(new RewardSettings("rules", "policy", "internal", "encounter", "subject", origin, token, pin));
+    }
     private static URI origin() { return URI.create("https://127.0.0.1:" + server.getAddress().getPort()); }
     private static void unavailable(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(RewardException.class, error -> {

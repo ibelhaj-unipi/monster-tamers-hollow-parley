@@ -22,6 +22,15 @@ The opt-in command completed successfully: **1 JUnit test, 0 failures, 0 errors,
 
 An independent minimal Docker bridge probe observed PostgreSQL readiness on its own loopback (exit 0), while a sibling container's `pg_isready -h test-server -t 3` returned no response (exit 2). The probe removed only its own temporary container/network. DNS and the precise host datapath cause were not independently isolated. The approved host-JVM component topology bypasses that unavailable test transport; it does not change the service architecture or prove Compose startup works.
 
+## Starter onboarding
+
+`player-onboarding.postman_collection.json` has Pending and Ready folders for
+the controlled HTTPS component fixture. Run through Maven with
+`-Dtest=PlayerOnboardingLiveTests -Dplayer.onboarding.live=true` and, if needed,
+`-Dplayer.newman=/path/to/newman`. The fixture supplies test-only tokens, a pinned
+Collection server, PostgreSQL and the transition between folders. It then
+repeats Ready after restarting Player with Collection unavailable.
+
 ## Reward settlement collection
 
 `player-reward-settlement.postman_collection.json` contains 18 requests for internal authorization, ordered base rewards, maximum-Bond bonus verification, immutable replay, conflicting payloads, receipt reads and missing Collection receipts. It uses generated service tokens and receipt fixtures supplied by the opt-in harness:

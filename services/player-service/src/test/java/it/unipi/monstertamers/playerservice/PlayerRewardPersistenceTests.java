@@ -24,7 +24,7 @@ import it.unipi.monstertamers.playerservice.player.persistence.PlayerStateReposi
 import it.unipi.monstertamers.playerservice.reward.*;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest
+@SpringBootTest(properties="player.onboarding.worker-enabled=false")
 @Testcontainers
 class PlayerRewardPersistenceTests {
     @Container static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:16-alpine")

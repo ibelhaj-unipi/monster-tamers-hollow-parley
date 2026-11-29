@@ -6,4 +6,5 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties("player.rewards")
 public record RewardSettings(String rulesVersion, String policyDigest, String internalAudience,
-        String encounterClientId, String encounterSubject, URI collectionOrigin, Path collectionTokenFile) { }
+        String encounterClientId, String encounterSubject, URI collectionOrigin, Path collectionTokenFile,
+        Path collectionCertificate) { }
