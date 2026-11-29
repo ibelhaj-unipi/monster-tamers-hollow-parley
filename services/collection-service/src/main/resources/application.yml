@@ -33,6 +33,9 @@ collection:
     token-uri: ${COLLECTION_PLAYER_TOKEN_URI:https://replace-with-identity-provider/token}
     client-id: ${COLLECTION_PLAYER_CLIENT_ID:replace_with_collection_player_client_id}
     client-secret: ${COLLECTION_PLAYER_CLIENT_SECRET:}
+    tls:
+      certificate-sha256: ${COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256:}
+      identity-certificate-sha256: ${COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256:}
   catalogue:
     max-limit: ${COLLECTION_CATALOGUE_MAX_LIMIT:100}
   team:

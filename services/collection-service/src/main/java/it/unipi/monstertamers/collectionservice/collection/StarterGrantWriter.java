@@ -1,6 +1,7 @@
 package it.unipi.monstertamers.collectionservice.collection;
 
 import java.time.Clock;
+import java.time.temporal.ChronoUnit;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -56,7 +57,7 @@ public class StarterGrantWriter {
 		UUID collectionVersion = UUID.randomUUID();
 		StarterGrantReceipt receipt = new StarterGrantReceipt(UUID.randomUUID(), playerId, request.grantId(),
 				request.rulesVersion(), request.starterPolicyDigest(), collectionVersion,
-				OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC));
+				OffsetDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC));
 		receipts.saveAndFlush(receipt);
 		OffsetDateTime obtainedAt = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
 		List<OwnedMonster> newMonsters = STARTER_NAMES.stream().map(name -> new OwnedMonster(UUID.randomUUID(), playerId,

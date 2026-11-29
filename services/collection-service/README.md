@@ -42,3 +42,23 @@ mvn -B spotbugs:check
 ```
 
 The PostgreSQL tests use Testcontainers and require a local Docker daemon. `docs/tests/collection-service/collection-service.postman_collection.json` contains valid and invalid examples for the enabled catalogue, personal collection, nickname, and internal starter-grant routes.
+
+## HTTPS runtime and image
+
+The runtime image is pinned and runs as UID/GID 10001 with no-new-privileges-compatible filesystem requirements. The server listens on TLS port 8443; supply a PEM certificate and private key through the existing `COLLECTION_TLS_CERTIFICATE` and `COLLECTION_TLS_PRIVATE_KEY` settings. The certificate SAN must contain the DNS name clients use (for Compose, `collection-service`) and the client must verify that name. Never disable hostname verification.
+
+For outbound Player and identity-provider HTTPS calls, the clients currently use the default JVM trust manager. Installing certificates in a JVM trust store verifies the chain and hostname, but does not meet the proposed ADR-0002 exact per-host leaf pin and retired-certificate rejection requirements. That shared pinning contract is pending platform approval; see `docs/collection-service/requests-to-other-owners.md`. Do not treat a trust store alone as pinning or use trust-all/insecure flags.
+
+Run with a distinct Collection runtime database user, not the bootstrap or migration role. The bootstrap script grants the runtime only the Collection schema/table rights needed by the service; keep migration credentials out of the service container.
+
+## Team API checks
+
+The Postman collection creates, reads, and deletes a named team. It also checks duplicate names, foreign monster IDs, and malformed JWTs. Set `monster_id` to a monster owned by the authenticated player and `other_player_monster_id` to a monster owned by another player. Configure the player and service tokens and use a verified CA bundle with Newman:
+
+```sh
+newman run docs/tests/collection-service/collection-service.postman_collection.json \
+  --ssl-extra-ca-certs /path/to/collection-test-ca.pem \
+  --env-var collection_base_url=https://collection-service:8443
+```
+
+The team calls are stateful and should run in collection order: create the team, read it, check duplicate names and foreign monster IDs, then delete it.
