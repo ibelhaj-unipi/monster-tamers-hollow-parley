@@ -77,7 +77,11 @@ class CollectionProviderContractTests {
         untrustedIssuerTls = OnboardingTlsFixture.create(temp, "untrusted-issuer", san);
         useTokenIssuerTls(tokenIssuerTls);
         env.put("COLLECTION_PLAYER_ONBOARDING_URI", playerOrigin + "/internal/v1/players");
-        env.put("COLLECTION_PLAYER_TOKEN_URI", "https://127.0.0.1:" + tokenIssuerPort + "/token");
+        env.put("COLLECTION_PLAYER_PROFILE_URI", playerOrigin + "/api/v1/players/me");
+        // The provider selects a pin by hostname. Use distinct names on the same loopback network.
+        env.put("COLLECTION_PLAYER_TOKEN_URI", "https://localhost:" + tokenIssuerPort + "/token");
+        env.put("COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256", leafPin(harness.playerTls));
+        env.put("COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256", leafPin(tokenIssuerTls));
         env.put("COLLECTION_PLAYER_CLIENT_ID", "collection-service");
         env.put("COLLECTION_PLAYER_CLIENT_SECRET", clientSecret);
         var migration=new ProcessBuilder(java(),"-Dloader.main=it.unipi.monstertamers.collectionservice.CollectionMigrationCommand","-cp",jar.toString(),"org.springframework.boot.loader.launch.PropertiesLauncher");
@@ -112,6 +116,15 @@ class CollectionProviderContractTests {
         harness.config.put("player.onboarding.collection-origin", origin);
         harness.restartPlayer();
     }
+    private static String leafPin(OnboardingTlsFixture tls) throws Exception {
+        try (var input = Files.newInputStream(tls.certificate())) {
+            var certificate = java.security.cert.CertificateFactory.getInstance("X.509")
+                    .generateCertificate(input);
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded());
+            return java.util.HexFormat.of().formatHex(digest);
+        }
+    }
+
     void useTokenIssuerTls(OnboardingTlsFixture tls) throws java.io.IOException {
         if (tokenIssuer != null) tokenIssuer.stop(0);
         tokenIssuer = HttpsServer.create(new InetSocketAddress("127.0.0.1", tokenIssuerPort), 0);

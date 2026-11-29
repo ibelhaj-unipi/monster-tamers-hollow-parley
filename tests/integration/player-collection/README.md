@@ -82,3 +82,12 @@ python3 -m unittest discover -s tests/integration/player-collection -v
 These checks exercise real Git archive selection, mocked Docker provenance and
 exit handling, and sanitized Surefire report parsing. The existing CI paths for
 service regressions and the PR #14 integration checks remain independent.
+
+## Disposable TLS configuration
+
+The fixture derives SHA-256 pins from the original Player and token-issuer leaf
+certificates and passes them to the Collection process. Player uses the loopback
+IP and the token issuer uses `localhost` so each hostname can have a distinct
+pin. The replacement tests swap the presented leaf while keeping the original
+pins. This suite exercises the starter path with a disposable identity fixture.
+The separate JWKS trust policy and deployment rotation checks are tracked in #28.
