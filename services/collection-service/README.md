@@ -38,7 +38,7 @@ The PostgreSQL tests use Testcontainers and require a local Docker daemon. `docs
 
 The runtime image is pinned and runs as UID/GID 10001 with no-new-privileges-compatible filesystem requirements. The server listens on TLS port 8443; supply a PEM certificate and private key through the existing `COLLECTION_TLS_CERTIFICATE` and `COLLECTION_TLS_PRIVATE_KEY` settings. The certificate SAN must contain the DNS name clients use (for Compose, `collection-service`) and the client must verify that name. Never disable hostname verification.
 
-For outbound Player and identity-provider HTTPS calls, the clients currently use the default JVM trust manager. Installing certificates in a JVM trust store verifies the chain and hostname, but does not meet the proposed ADR-0002 exact per-host leaf pin and retired-certificate rejection requirements. That shared pinning contract is pending platform approval; see `docs/collection-service/requests-to-other-owners.md`. Do not treat a trust store alone as pinning or use trust-all/insecure flags.
+Starter traffic is disabled by default. Setting `COLLECTION_STARTER_ENABLED=true` requires valid Player, token issuer and JWKS leaf pins at startup. Configure the JWKS pin independently with `COLLECTION_JWKS_TLS_CERTIFICATE_SHA256`. See `docs/collection-service/starter-provider-tls.md` for all settings and rotation steps.
 
 Run with a distinct Collection runtime database user, not the bootstrap or migration role. The bootstrap script grants the runtime only the Collection schema/table rights needed by the service; keep migration credentials out of the service container.
 

@@ -13,6 +13,8 @@ spring:
   flyway:
     enabled: false
   security:
+    starter-enabled: ${COLLECTION_STARTER_ENABLED:false}
+    jwks-certificate-sha256: ${COLLECTION_JWKS_TLS_CERTIFICATE_SHA256:}
     oauth2:
       resourceserver:
         jwt:
