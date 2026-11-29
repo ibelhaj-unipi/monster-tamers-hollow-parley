@@ -82,6 +82,9 @@ class CollectionProviderContractTests {
         env.put("COLLECTION_PLAYER_TOKEN_URI", "https://localhost:" + tokenIssuerPort + "/token");
         env.put("COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256", leafPin(harness.playerTls));
         env.put("COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256", leafPin(tokenIssuerTls));
+        // The fixture serves JWKS using the Player leaf, but Collection configures JWKS separately.
+        env.put("COLLECTION_JWKS_TLS_CERTIFICATE_SHA256", leafPin(harness.playerTls));
+        env.put("COLLECTION_STARTER_ENABLED", "true");
         env.put("COLLECTION_PLAYER_CLIENT_ID", "collection-service");
         env.put("COLLECTION_PLAYER_CLIENT_SECRET", clientSecret);
         var migration=new ProcessBuilder(java(),"-Dloader.main=it.unipi.monstertamers.collectionservice.CollectionMigrationCommand","-cp",jar.toString(),"org.springframework.boot.loader.launch.PropertiesLauncher");
