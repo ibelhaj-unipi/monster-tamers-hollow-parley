@@ -8,6 +8,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
@@ -20,21 +21,24 @@ import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 /** Retrieves Player's authenticated onboarding source using the configured Collection service client. */
 @Component
 public class PlayerOnboardingSourceClient implements OnboardingSourceClient {
-	private final RestClient client = RestClient.create();
+	private final RestClient client;
 	private final URI onboardingBaseUri;
 	private final URI tokenUri;
 	private final String clientId;
 	private final String clientSecret;
 
+	@Autowired
 	public PlayerOnboardingSourceClient(
 			@Value("${collection.player.onboarding-uri}") URI onboardingBaseUri,
 			@Value("${collection.player.token-uri}") URI tokenUri,
 			@Value("${collection.player.client-id}") String clientId,
-			@Value("${collection.player.client-secret}") String clientSecret) {
+			@Value("${collection.player.client-secret}") String clientSecret,
+			RestClient client) {
 		this.onboardingBaseUri = requireHttps(onboardingBaseUri);
 		this.tokenUri = requireHttps(tokenUri);
 		this.clientId = clientId;
 		this.clientSecret = clientSecret;
+		this.client = client;
 	}
 
 	@Override
@@ -59,7 +63,7 @@ public class PlayerOnboardingSourceClient implements OnboardingSourceClient {
 		}
 		catch (RestClientResponseException exception) {
 			if (exception.getStatusCode().value() == 404) {
-				throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Player onboarding source was not found");
+				throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Player onboarding source does not authorize this grant");
 			}
 			if (exception.getStatusCode().value() == 401 || exception.getStatusCode().value() == 403) {
 				throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Player onboarding source is not available");

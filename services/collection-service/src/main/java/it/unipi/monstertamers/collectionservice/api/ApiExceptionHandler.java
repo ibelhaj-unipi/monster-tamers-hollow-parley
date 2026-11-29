@@ -24,10 +24,13 @@ public class ApiExceptionHandler {
 	@ExceptionHandler(ResponseStatusException.class)
 	ResponseEntity<ApiError> responseStatus(ResponseStatusException exception, HttpServletRequest request) {
 		HttpStatus status = HttpStatus.valueOf(exception.getStatusCode().value());
-		String code = status == HttpStatus.UNAUTHORIZED ? "UNAUTHENTICATED"
+		String reason = exception.getReason();
+		String code = "SPECIES_NOT_OWNED".equals(reason) ? "SPECIES_NOT_OWNED"
+				: "STALE_TEAM_VERSION".equals(reason) ? "VERSION_CONFLICT"
+				: status == HttpStatus.UNAUTHORIZED ? "UNAUTHENTICATED"
 				: status == HttpStatus.FORBIDDEN ? "FORBIDDEN"
 				: status == HttpStatus.NOT_FOUND ? "RESOURCE_NOT_FOUND"
-				: status == HttpStatus.CONFLICT ? "KEY_CONFLICT"
+				: status == HttpStatus.CONFLICT ? "VERSION_CONFLICT"
 				: status == HttpStatus.SERVICE_UNAVAILABLE ? "DEPENDENCY_UNAVAILABLE" : "INVALID_REQUEST";
 		return response(request, status, code);
 	}

@@ -78,10 +78,6 @@ public class OwnedMonster {
 		return nickname;
 	}
 
-	public void changeNickname(String nickname) {
-		this.nickname = nickname;
-	}
-
 	public int getBond() {
 		return bond;
 	}

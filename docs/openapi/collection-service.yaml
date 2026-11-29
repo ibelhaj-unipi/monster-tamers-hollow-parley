@@ -131,6 +131,57 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/team:
+    get:
+      operationId: getMyTeam
+      summary: Read the authenticated player's single saved ordered team
+      security:
+        - bearerJwt: []
+      responses:
+        '200':
+          description: The caller's team and current validation state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+    put:
+      operationId: saveMyTeam
+      summary: Save an ordered draft containing zero to three distinct owned species
+      description: >-
+        Species identifiers and their order come from the caller. Collection verifies each species is owned.
+        The first save uses expectedTeamVersion 0; later saves use the current version. Empty teams are saved
+        as invalid drafts with TEAM_EMPTY. One to three members are encounter-valid. A stale version returns 409.
+      security:
+        - bearerJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedTeamVersion, speciesIds]
+              properties:
+                expectedTeamVersion: { type: integer, minimum: 0 }
+                speciesIds:
+                  type: array
+                  minItems: 0
+                  maxItems: 3
+                  uniqueItems: true
+                  items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Saved team with updated version and ordered members.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotOwned' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
     patch:
       operationId: updateMyMonsterNickname
       summary: Change or clear the nickname; no other monster property is writable
@@ -249,6 +300,16 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
+    Conflict:
+      description: Team version is stale.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    NotOwned:
+      description: One or more species are not owned by this player.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
   schemas:
     Species:
       type: object
@@ -317,6 +378,33 @@ components:
               initialBond: { type: integer, const: 1 }
         collectionVersion: { type: string, format: uuid }
         committedAt: { type: string, format: date-time }
+    Team:
+      type: object
+      additionalProperties: false
+      required: [teamId, teamVersion, rulesVersion, valid, validationCodes, members, updatedAt]
+      properties:
+        teamId: { type: string, format: uuid }
+        teamVersion: { type: integer, minimum: 0 }
+        rulesVersion: { type: string, minLength: 1 }
+        valid: { type: boolean }
+        validationCodes:
+          type: array
+          items: { type: string }
+        members:
+          type: array
+          maxItems: 3
+          items: { $ref: '#/components/schemas/TeamMember' }
+        updatedAt: { type: string, format: date-time }
+    TeamMember:
+      type: object
+      additionalProperties: false
+      required: [position, speciesId, nickname, bond, monster]
+      properties:
+        position: { type: integer, minimum: 1, maximum: 3 }
+        speciesId: { type: string, format: uuid }
+        nickname: { type: [string, 'null'], maxLength: 80 }
+        bond: { type: integer, minimum: 1, maximum: 5, readOnly: true }
+        monster: { $ref: '#/components/schemas/OwnedMonster' }
     ApiError:
       type: object
       additionalProperties: false

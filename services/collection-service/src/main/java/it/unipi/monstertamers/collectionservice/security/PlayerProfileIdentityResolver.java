@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -21,13 +22,14 @@ public class PlayerProfileIdentityResolver implements PlayerIdentityResolver {
 	private final RestClient playerClient;
 	private final URI profileUri;
 
+	@Autowired
 	public PlayerProfileIdentityResolver(
-			@Value("${collection.player.profile-uri}") URI profileUri) {
+			@Value("${collection.player.profile-uri}") URI profileUri, RestClient playerRestClient) {
 		if (!"https".equalsIgnoreCase(profileUri.getScheme()) || profileUri.getUserInfo() != null) {
 			throw new IllegalArgumentException("Player profile URI must use HTTPS and contain no credentials");
 		}
 		this.profileUri = profileUri;
-		this.playerClient = RestClient.create();
+		this.playerClient = playerRestClient;
 	}
 
 	@Override
