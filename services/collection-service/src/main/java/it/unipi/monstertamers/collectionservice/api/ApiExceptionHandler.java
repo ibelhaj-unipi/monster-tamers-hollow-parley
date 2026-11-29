@@ -11,6 +11,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -30,6 +31,12 @@ public class ApiExceptionHandler {
 				: status == HttpStatus.CONFLICT ? "KEY_CONFLICT"
 				: status == HttpStatus.SERVICE_UNAVAILABLE ? "DEPENDENCY_UNAVAILABLE" : "INVALID_REQUEST";
 		return response(request, status, code);
+	}
+
+	@ExceptionHandler(OptimisticLockingFailureException.class)
+	ResponseEntity<ApiError> optimisticConflict(OptimisticLockingFailureException exception,
+			HttpServletRequest request) {
+		return response(request, HttpStatus.CONFLICT, "KEY_CONFLICT");
 	}
 
 	@ExceptionHandler({MethodArgumentNotValidException.class, HandlerMethodValidationException.class,

@@ -25,6 +25,8 @@ collection:
     internal-audience: ${COLLECTION_OIDC_INTERNAL_AUDIENCE:}
     starter-caller-azp: ${COLLECTION_STARTER_CALLER_AZP:}
     starter-caller-sub: ${COLLECTION_STARTER_CALLER_SUB:}
+    team-snapshot-caller-azp: ${COLLECTION_TEAM_SNAPSHOT_CALLER_AZP:}
+    team-snapshot-caller-sub: ${COLLECTION_TEAM_SNAPSHOT_CALLER_SUB:}
   player:
     profile-uri: ${COLLECTION_PLAYER_PROFILE_URI:https://player-service:8443/api/v1/players/me}
     onboarding-uri: ${COLLECTION_PLAYER_ONBOARDING_URI:https://player-service:8443/internal/v1/players}
@@ -33,6 +35,11 @@ collection:
     client-secret: ${COLLECTION_PLAYER_CLIENT_SECRET:}
   catalogue:
     max-limit: ${COLLECTION_CATALOGUE_MAX_LIMIT:100}
+  team:
+    max-teams: ${COLLECTION_TEAM_MAX_TEAMS:5}
+    max-members: ${COLLECTION_TEAM_MAX_MEMBERS:3}
+    max-name-length: ${COLLECTION_TEAM_MAX_NAME_LENGTH:80}
+    name-pattern: "^[\\p{L}\\p{N}][\\p{L}\\p{N} _'-]*$"
 
 server:
   port: 8443

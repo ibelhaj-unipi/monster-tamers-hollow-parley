@@ -6,6 +6,14 @@
 
 Collection validates the user JWT and forwards that same bearer token over HTTPS to Player `POST /api/v1/players/me` to resolve the canonical Player UUID. This Player endpoint provisions or returns the profile, so the recommended onboarding order is for Player to provision the profile first. Configure `COLLECTION_PLAYER_PROFILE_URI`; do not disable TLS verification. User JWTs presented to Collection need the Player audience as well as the Collection audience.
 
+## Saved teams and encounter snapshots
+
+Players can save up to five teams with unique names; Collection has no active-team setting. Encounters choose a team by `teamId`. Create with `POST /api/v1/teams` and `{ "name": "Moon Guard", "monsterIds": ["<owned-monster-uuid>"] }`; list with `GET /api/v1/teams`, and use `GET`, `PUT`, or `DELETE /api/v1/teams/{teamId}` for caller-owned teams. A team contains one to the configured maximum of distinct owned monsters. The same owned monster may appear in different teams. Duplicate names return 409 (case-insensitive); reaching the per-player team limit also returns 409.
+
+Set `COLLECTION_TEAM_MAX_TEAMS` (default 5) and `COLLECTION_TEAM_MAX_MEMBERS` (default 3) to configure the limits. Team name length defaults to 80; the allowed character pattern is configured by `collection.team.name-pattern`.
+
+The Encounter service requests a fresh snapshot with `POST /internal/v1/team-snapshots` and `{ "encounterId": "<uuid>", "playerId": "<uuid>", "teamId": "<uuid>", "expectedTeamVersion": 3, "rulesVersion": "v1.0" }`. Collection checks the team version, rules version, configured size limit, and current ownership again before returning ordered member data. A changed/invalid team or member ownership mismatch returns 409. The route requires HTTPS, both Collection audiences, the `collection:team-snapshot:read` scope, and the configured Encounter service identity.
+
 ## Starter provisioning
 
 The starter allocation is a backend effect. Player should trigger it after Player has committed the caller's onboarding intent and Charter prerequisite. The frontend may request Player onboarding, but must never call the Collection grant endpoint.
@@ -19,6 +27,7 @@ Configure these values through deployment environment/secrets:
 - `COLLECTION_PLAYER_TOKEN_URI` — identity provider token endpoint.
 - `COLLECTION_PLAYER_CLIENT_ID` and secret `COLLECTION_PLAYER_CLIENT_SECRET` — Collection service client; the identity provider must issue both Player audiences and `player:onboarding:read`.
 - `COLLECTION_OIDC_INTERNAL_AUDIENCE`, `COLLECTION_STARTER_CALLER_AZP`, and `COLLECTION_STARTER_CALLER_SUB` — values matching the Player caller contract exactly.
+- `COLLECTION_TEAM_SNAPSHOT_CALLER_AZP` and `COLLECTION_TEAM_SNAPSHOT_CALLER_SUB` — values matching the Encounter snapshot caller identity exactly.
 - `COLLECTION_OIDC_ISSUER`, `COLLECTION_OIDC_JWK_SET_URI`, and `COLLECTION_OIDC_AUDIENCE` — Collection's public resource-server validation settings.
 
 Install trusted Player and identity-provider certificates in the runtime trust store. Never use a player token to call the Player onboarding source endpoint, and never put service credentials in source control.

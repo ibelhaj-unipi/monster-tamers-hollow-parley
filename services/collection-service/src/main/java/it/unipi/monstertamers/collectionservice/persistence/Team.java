@@ -7,6 +7,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -29,6 +30,7 @@ public class Team {
 	@Column(name = "updated_at", nullable = false)
 	private OffsetDateTime updatedAt;
 
+	@Version
 	@Column(name = "team_version", nullable = false)
 	private long teamVersion;
 
@@ -72,6 +74,15 @@ public class Team {
 	public void rename(String name, OffsetDateTime updatedAt) {
 		this.name = name;
 		this.updatedAt = updatedAt;
+	}
+
+	public void touch(OffsetDateTime updatedAt) {
+		this.updatedAt = updatedAt;
+	}
+
+	public void markValid() {
+		this.valid = true;
+		this.validationCodes = new String[0];
 	}
 
 	public OffsetDateTime getCreatedAt() {

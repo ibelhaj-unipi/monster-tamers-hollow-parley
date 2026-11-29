@@ -79,7 +79,7 @@ class CollectionMigrationCommandIntegrationTests {
 				FROM pg_class
 				WHERE relname = 'species' AND relnamespace = 'collection_service'::regnamespace
 				""")).isEqualTo(MIGRATION_USER);
-		assertThat(queryLong("SELECT count(*) FROM collection_service.flyway_schema_history")).isEqualTo(5L);
+		assertThat(queryLong("SELECT count(*) FROM collection_service.flyway_schema_history")).isEqualTo(7L);
 		assertThat(queryLong("SELECT count(*) FROM collection_service.species")).isEqualTo(10L);
 		assertRoleCannotCreateRolesOrDatabases();
 
@@ -97,6 +97,15 @@ class CollectionMigrationCommandIntegrationTests {
 			insert.setObject(3, speciesId);
 			assertThat(insert.executeUpdate()).isEqualTo(1);
 		}
+		try (Connection connection = runtimeConnection(); Statement statement = connection.createStatement()) {
+			statement.execute("INSERT INTO collection_service.team (id, player_id, name) VALUES "
+					+ "('20000000-0000-4000-8000-000000000010', '" + playerId + "', 'first saved team'), "
+					+ "('20000000-0000-4000-8000-000000000011', '" + playerId + "', 'second saved team')");
+		}
+		assertThat(queryLong("SELECT count(*) FROM collection_service.team WHERE player_id = '" + playerId + "'"))
+				.isEqualTo(2L);
+		assertRuntimeStatementDenied("INSERT INTO collection_service.team (id, player_id, name) VALUES "
+				+ "('20000000-0000-4000-8000-000000000012', '" + playerId + "', 'FIRST SAVED TEAM')");
 		assertRuntimeStatementDenied("UPDATE collection_service.owned_monster SET bond = 99 WHERE id = '" + ownedId + "'");
 		assertRuntimeStatementDenied("INSERT INTO collection_service.owned_monster (id, player_id, species_id, bond, obtained_source) VALUES ('20000000-0000-4000-8000-000000000001', '" + playerId + "', '" + speciesId + "', 1, 'STARTER')");
 

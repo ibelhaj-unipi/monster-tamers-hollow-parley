@@ -42,7 +42,9 @@ public class SecurityConfiguration {
 			@Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String publicAudience,
 			@Value("${collection.security.internal-audience:}") String internalAudience,
 			@Value("${collection.security.starter-caller-azp:}") String expectedAzp,
-			@Value("${collection.security.starter-caller-sub:}") String expectedSubject) throws Exception {
+			@Value("${collection.security.starter-caller-sub:}") String expectedSubject,
+			@Value("${collection.security.team-snapshot-caller-azp:}") String snapshotCallerAzp,
+			@Value("${collection.security.team-snapshot-caller-sub:}") String snapshotCallerSubject) throws Exception {
 		var authenticationConverter = new JwtAuthenticationConverter();
 		AuthenticationEntryPoint apiAuthenticationEntryPoint = (request, response, exception) -> errors.write(request,
 				response, org.springframework.http.HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication required.");
@@ -67,6 +69,26 @@ public class SecurityConfiguration {
 									&& expectedSubject.equals(token.getSubject())
 									&& jwtAuthentication.getAuthorities().stream()
 										.anyMatch(authority -> authority.getAuthority().equals("SCOPE_collection:starter-grant:write"));
+							return new AuthorizationDecision(allowed);
+						})
+						.requestMatchers(HttpMethod.POST, "/internal/v1/team-snapshots")
+						.access((authentication, context) -> {
+							var authenticated = authentication.get();
+							if (!(authenticated instanceof JwtAuthenticationToken jwtAuthentication)) {
+								return new AuthorizationDecision(false);
+							}
+							Jwt token = jwtAuthentication.getToken();
+							var audiences = token.getAudience();
+							boolean allowed = context.getRequest().isSecure()
+									&& !internalAudience.isBlank()
+									&& !snapshotCallerAzp.isBlank()
+									&& !snapshotCallerSubject.isBlank()
+									&& audiences != null && audiences.contains(publicAudience)
+									&& audiences.contains(internalAudience)
+									&& snapshotCallerAzp.equals(token.getClaimAsString("azp"))
+									&& snapshotCallerSubject.equals(token.getSubject())
+									&& jwtAuthentication.getAuthorities().stream().anyMatch(authority ->
+											authority.getAuthority().equals("SCOPE_collection:team-snapshot:read"));
 							return new AuthorizationDecision(allowed);
 						})
 						.requestMatchers("/internal/**", "/api/v1/internal/**").denyAll()

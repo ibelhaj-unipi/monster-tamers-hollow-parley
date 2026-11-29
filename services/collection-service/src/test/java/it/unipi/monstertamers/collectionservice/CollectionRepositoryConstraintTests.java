@@ -8,6 +8,7 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -17,10 +18,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -39,6 +42,7 @@ import it.unipi.monstertamers.collectionservice.collection.OnboardingSource;
 import it.unipi.monstertamers.collectionservice.collection.OnboardingSourceClient;
 import it.unipi.monstertamers.collectionservice.collection.StarterGrantDtos;
 import it.unipi.monstertamers.collectionservice.collection.StarterGrantService;
+import it.unipi.monstertamers.collectionservice.collection.TeamService;
 import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptRepository;
 
 @SpringBootTest
@@ -79,6 +83,9 @@ class CollectionRepositoryConstraintTests {
 	private StarterGrantService starterGrantService;
 
 	@Autowired
+	private TeamService teamService;
+
+	@Autowired
 	private StarterGrantReceiptRepository starterGrantReceiptRepository;
 
 	@MockitoBean
@@ -99,6 +106,7 @@ class CollectionRepositoryConstraintTests {
 		registry.add("spring.flyway.default-schema", () -> "collection_service");
 		registry.add("spring.flyway.schemas", () -> "collection_service");
 		registry.add("spring.flyway.placeholders.runtime-role", () -> RUNTIME_USER);
+		registry.add("collection.team.max-teams", () -> 5);
 	}
 
 	@Test
@@ -215,6 +223,41 @@ class CollectionRepositoryConstraintTests {
 	}
 
 	@Test
+	void concurrentCreatesCannotBothTakeTheLastTeamSlot() throws Exception {
+		OwnedMonster monster = saveOwned(owned(UUID.randomUUID(), mossgrum(), null));
+		UUID playerId = monster.getPlayerId();
+		List<UUID> monsterIds = List.of(monster.getId());
+		for (int i = 1; i <= 4; i++) {
+			teamService.create(playerId, "Team " + i, monsterIds);
+		}
+		CountDownLatch start = new CountDownLatch(1);
+		try (var executor = Executors.newFixedThreadPool(2)) {
+			var first = executor.submit(() -> {
+				start.await();
+				return createTeamStatus(playerId, "Last Team A", monsterIds);
+			});
+			var second = executor.submit(() -> {
+				start.await();
+				return createTeamStatus(playerId, "Last Team B", monsterIds);
+			});
+			start.countDown();
+			assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(HttpStatus.CREATED, HttpStatus.CONFLICT);
+		}
+		assertThat(teamService.list(playerId).items()).hasSize(5);
+	}
+
+	private HttpStatus createTeamStatus(UUID playerId, String name, List<UUID> monsterIds) {
+		try {
+			teamService.create(playerId, name, monsterIds);
+			return HttpStatus.CREATED;
+		}
+		catch (ResponseStatusException exception) {
+			return HttpStatus.valueOf(exception.getStatusCode().value());
+		}
+	}
+
+	@Test
 	void rejectsDuplicateMonsterOrPositionInOneTeamAndMissingForeignKeys() {
 		OwnedMonster first = saveOwned(owned(UUID.randomUUID(), mossgrum(), null));
 		OwnedMonster second = saveOwned(owned(first.getPlayerId(), quillwick(), null));
@@ -225,8 +268,13 @@ class CollectionRepositoryConstraintTests {
 		assertThatThrownBy(() -> insertDuplicateTeamMember(team, first, 2)).isInstanceOf(SQLException.class);
 		assertThatThrownBy(() -> saveMember(new TeamMember(team, second, 1)))
 				.isInstanceOf(DataIntegrityViolationException.class);
-		assertThatThrownBy(() -> saveMember(new TeamMember(team, second, 4)))
+		assertThatThrownBy(() -> saveMember(new TeamMember(team, second, 0)))
 				.isInstanceOf(DataIntegrityViolationException.class);
+
+		Team otherTeam = saveTeam(new Team(UUID.randomUUID(), first.getPlayerId(), "Second draft",
+				OffsetDateTime.now(), OffsetDateTime.now()));
+		assertThat(saveMember(new TeamMember(otherTeam, first, 1)).getOwnedMonster().getId())
+				.isEqualTo(first.getId());
 
 		OwnedMonster foreignOwner = saveOwned(owned(UUID.randomUUID(), dunekit(), null));
 		assertThatThrownBy(() -> saveMember(new TeamMember(team, foreignOwner, 2)))
