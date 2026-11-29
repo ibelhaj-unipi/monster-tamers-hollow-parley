@@ -13,8 +13,6 @@ spring:
   flyway:
     enabled: false
   security:
-    starter-enabled: ${COLLECTION_STARTER_ENABLED:false}
-    jwks-certificate-sha256: ${COLLECTION_JWKS_TLS_CERTIFICATE_SHA256:}
     oauth2:
       resourceserver:
         jwt:
@@ -24,6 +22,8 @@ spring:
 
 collection:
   security:
+    starter-enabled: ${COLLECTION_STARTER_ENABLED:false}
+    jwks-certificate-sha256: ${COLLECTION_JWKS_TLS_CERTIFICATE_SHA256:}
     internal-audience: ${COLLECTION_OIDC_INTERNAL_AUDIENCE:}
     starter-caller-azp: ${COLLECTION_STARTER_CALLER_AZP:}
     starter-caller-sub: ${COLLECTION_STARTER_CALLER_SUB:}
