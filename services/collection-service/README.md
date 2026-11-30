@@ -4,7 +4,7 @@
 
 `GET /api/v1/collection` lists only the authenticated caller's monsters. `GET /api/v1/collection/{monsterId}` and `PATCH /api/v1/collection/{monsterId}` use the same owner-scoped lookup and return 404 for a monster owned by someone else. The patch body accepts only `nickname`; `null` clears it. Bond and species are server-controlled.
 
-Collection validates the user JWT and forwards that same bearer token over HTTPS to Player `POST /api/v1/players/me` to resolve the canonical Player UUID. This Player endpoint provisions or returns the profile, so the recommended onboarding order is for Player to provision the profile first. Configure `COLLECTION_PLAYER_PROFILE_URI`; do not disable TLS verification. User JWTs presented to Collection need the Player audience as well as the Collection audience.
+Collection validates the user JWT and forwards the same bearer token over pinned HTTPS to Player `GET /api/v1/players/me/state` to resolve the canonical UUID. Collection and team requests return 404 when Player has no existing state. Provision the account explicitly through Player before using those routes. The browser token's `aud` claim must include both `COLLECTION_OIDC_AUDIENCE` and `PLAYER_OIDC_AUDIENCE`. Each service validates its own audience. Catalogue reads only require the Collection audience.
 
 ## Starter provisioning
 
@@ -14,7 +14,7 @@ Player calls `PUT /internal/v1/players/{playerId}/starter-grant` with the docume
 
 Configure these values through deployment environment/secrets:
 
-- `COLLECTION_PLAYER_PROFILE_URI` — Player self-profile HTTPS endpoint.
+- `COLLECTION_PLAYER_PROFILE_URI` — Player read-only state HTTPS endpoint. Update any overrides of the old provisioning URL to end in `/api/v1/players/me/state`.
 - `COLLECTION_PLAYER_ONBOARDING_URI` — Player internal onboarding base URI.
 - `COLLECTION_PLAYER_TOKEN_URI` — identity provider token endpoint.
 - `COLLECTION_PLAYER_CLIENT_ID` and secret `COLLECTION_PLAYER_CLIENT_SECRET` — Collection service client; the identity provider must issue both Player audiences and `player:onboarding:read`.
@@ -38,7 +38,7 @@ The PostgreSQL tests use Testcontainers and require a local Docker daemon. `docs
 
 The runtime image is pinned and runs as UID/GID 10001 with no-new-privileges-compatible filesystem requirements. The server listens on TLS port 8443; supply a PEM certificate and private key through the existing `COLLECTION_TLS_CERTIFICATE` and `COLLECTION_TLS_PRIVATE_KEY` settings. The certificate SAN must contain the DNS name clients use (for Compose, `collection-service`) and the client must verify that name. Never disable hostname verification.
 
-Starter traffic is disabled by default. Setting `COLLECTION_STARTER_ENABLED=true` requires valid Player, token issuer and JWKS leaf pins at startup. Configure the JWKS pin independently with `COLLECTION_JWKS_TLS_CERTIFICATE_SHA256`. See `docs/collection-service/starter-provider-tls.md` for all settings and rotation steps.
+Starter traffic is disabled by default. Setting `COLLECTION_STARTER_ENABLED=true` requires valid Player, token issuer and JWKS leaf pins at startup. The stock backend Compose overlay keeps starter traffic disabled and requires `COLLECTION_JWKS_TLS_CERTIFICATE_SHA256` for authenticated Collection routes. Set `COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256` for Player-backed identity lookups. See `docs/collection-service/starter-provider-tls.md` for all settings and rotation steps.
 
 Run with a distinct Collection runtime database user, not the bootstrap or migration role. The bootstrap script grants the runtime only the Collection schema/table rights needed by the service; keep migration credentials out of the service container.
 

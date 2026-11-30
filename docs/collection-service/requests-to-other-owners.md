@@ -5,7 +5,7 @@ These requests identify work owned by Player, Gateway, platform configuration, o
 ## Player Service owner
 
 1. Call `PUT /internal/v1/players/{playerId}/starter-grant` after Player has persisted a READY onboarding intent. Use the exact contract in `docs/api/collection-starter-consumer.openapi.yaml` from commit `0d77a3f`, including Player azp/sub, both Collection audiences, `collection:starter-grant:write`, HTTPS, and the fixed grant ID/rules/policy fields. The starter route is internal-only; do not invoke it from Vue or forward a player's token to it.
-2. Public Collection routes resolve canonical player identity by forwarding the authenticated user JWT to Player `POST /api/v1/players/me`. Ensure user tokens used for Collection also have the Player audience, and preserve TLS verification for the configured `COLLECTION_PLAYER_PROFILE_URI`.
+2. Personal Collection and team routes resolve canonical player identity by forwarding the authenticated browser JWT to Player `GET /api/v1/players/me/state`. Configure browser tokens with both public service audiences. Point `COLLECTION_PLAYER_PROFILE_URI` to that HTTPS state endpoint and configure the Player leaf pin.
 
 ## Identity platform / deployment owner
 

@@ -28,7 +28,7 @@ collection:
     starter-caller-azp: ${COLLECTION_STARTER_CALLER_AZP:}
     starter-caller-sub: ${COLLECTION_STARTER_CALLER_SUB:}
   player:
-    profile-uri: ${COLLECTION_PLAYER_PROFILE_URI:https://player-service:8443/api/v1/players/me}
+    profile-uri: ${COLLECTION_PLAYER_PROFILE_URI:https://player-service:8443/api/v1/players/me/state}
     onboarding-uri: ${COLLECTION_PLAYER_ONBOARDING_URI:https://player-service:8443/internal/v1/players}
     token-uri: ${COLLECTION_PLAYER_TOKEN_URI:https://replace-with-identity-provider/token}
     client-id: ${COLLECTION_PLAYER_CLIENT_ID:replace_with_collection_player_client_id}

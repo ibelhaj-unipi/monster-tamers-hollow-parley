@@ -92,11 +92,29 @@ class BackendComposeConfigurationTests(unittest.TestCase):
         collection = self.services["collection-service"]["environment"]
         self.assertTrue(collection["COLLECTION_OIDC_JWK_SET_URI"].startswith("https://"))
 
+    def test_collection_passes_jwks_and_player_pins_while_starter_stays_disabled(self):
+        environment = os.environ.copy()
+        environment.update(
+            COLLECTION_JWKS_TLS_CERTIFICATE_SHA256="a" * 64,
+            COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256="b" * 64,
+            COLLECTION_STARTER_ENABLED="true",
+        )
+        result = subprocess.run(
+            [*COMPOSE, "--env-file", ".env.backend.example", "config", "--format", "json"],
+            cwd=ROOT, env=environment, check=True, capture_output=True, text=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        collection = services["collection-service"]["environment"]
+        self.assertEqual("a" * 64, collection["COLLECTION_JWKS_TLS_CERTIFICATE_SHA256"])
+        self.assertEqual("b" * 64, collection["COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256"])
+        self.assertEqual("false", collection["COLLECTION_STARTER_ENABLED"])
+
     def test_missing_tls_path_or_runtime_credential_fails_compose_resolution(self):
         example = (ROOT / ".env.backend.example").read_text().splitlines()
         with tempfile.TemporaryDirectory() as directory:
             env_file = Path(directory) / "backend.env"
-            for missing in ("COLLECTION_TLS_PRIVATE_KEY_FILE", "COLLECTION_DB_RUNTIME_PASSWORD"):
+            for missing in ("COLLECTION_TLS_PRIVATE_KEY_FILE", "COLLECTION_DB_RUNTIME_PASSWORD",
+                            "COLLECTION_JWKS_TLS_CERTIFICATE_SHA256"):
                 with self.subTest(variable=missing):
                     env_file.write_text("\n".join(row for row in example if not row.startswith(f"{missing}=")))
                     environment = os.environ.copy()

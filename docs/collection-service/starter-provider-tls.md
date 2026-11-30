@@ -4,7 +4,7 @@ Collection uses verified HTTPS for its outbound Player profile/onboarding reques
 
 Configure these deployment values:
 
-- `COLLECTION_PLAYER_PROFILE_URI` and `COLLECTION_PLAYER_ONBOARDING_URI` must point to the approved Player HTTPS origin.
+- `COLLECTION_PLAYER_PROFILE_URI` must point to the approved Player HTTPS state endpoint (`/api/v1/players/me/state`). `COLLECTION_PLAYER_ONBOARDING_URI` must point to the approved internal onboarding HTTPS endpoint.
 - `COLLECTION_PLAYER_TOKEN_URI` must point to the approved identity-provider HTTPS origin.
 - `COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256` is the Player leaf certificate's 64-character hexadecimal SHA-256 digest.
 - `COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256` is the identity-provider leaf certificate's 64-character hexadecimal SHA-256 digest.
