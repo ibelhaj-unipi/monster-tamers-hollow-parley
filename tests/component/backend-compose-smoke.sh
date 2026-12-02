@@ -131,7 +131,7 @@ EOF_PROBE
     if (.key == "player-service" or .key == "collection-service")
     then (.value.ports | length == 1 and .[0].host_ip == "127.0.0.1" and .[0].target == 8443)
     elif .key == "gateway"
-    then (.value.ports | length == 1 and .[0].host_ip == "127.0.0.1" and .[0].target == 8080)
+    then (.value.ports | length == 1 and .[0].host_ip == "127.0.0.1" and .[0].target == 8443)
     else (.value.ports // [] | length == 0)
     end)' >/dev/null
 "${compose[@]}" up --build --wait --wait-timeout 180
