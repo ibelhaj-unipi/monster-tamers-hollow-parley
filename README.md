@@ -71,6 +71,8 @@ The gate fixture job scans two disposable images from a temporary build context.
 
 Both runtime images use the same digest-pinned Temurin Java 21 JRE on Alpine. CI starts each built image as UID/GID 10001 with a read-only filesystem and checks Java, CA bundles and an HTTPS response using a disposable certificate and PostgreSQL instance. The separate Collection job runs Maven verification and SpotBugs.
 
+The Gateway job runs `../mvnw -B clean verify` from `gateway/` and verifies the opt-in Gateway/Keycloak Compose configuration. The backend Compose smoke starts Gateway and Keycloak with Player and Collection, then checks their hardened container settings, imported realm JWKS route, unauthenticated API rejection, and CORS preflight.
+
 ### Compose operations
 
 When enabling Player reward settlement, set `player.rewards.collection-origin` to Collection's HTTPS origin, `player.rewards.collection-token-file` to the service credential path, and `player.rewards.collection-certificate` to a read-only PEM file containing Collection's current leaf. Player refuses to start with an invalid pin when this origin is configured. Replace the pin with the new server leaf and restart Player when rotating the Collection certificate.
