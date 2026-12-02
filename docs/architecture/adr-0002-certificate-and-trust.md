@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | PROPOSED, revision 3 — awaiting team approval (DRAFT-29). This is a design only: compliance is claimed only once the §10 matrix passes for every client. |
+| **Status** | PROPOSED, revision 4 — awaiting team approval (DRAFT-29). Compliance is claimed only once the §10 matrix passes for every client. |
 | **Revision 2 (2026-11-10)** | After IHEB's review on PR #6: replaced the name-constrained project CA with **per-service self-signed certificates and exact per-host pinning** (§2, §4, §6). Recovery now removes a compromised certificate from every trust bundle, with a test that the old one is rejected (§8, §10). The default now matches the literal TR-15 wording. Narrowed the insecure-setting scan (§6.3) and stated the merge order with ADR-0001. |
 | **Revision 3 (2026-11-10)** | After IHEB's re-review: the pinning wrapper checks the pinned certificate's validity dates itself, because a trust anchor's dates aren't checked by the JDK (§6.2). Rotation on an already-running stack restarts every affected client, with a test (§5, §8, §10). Recorded that PR #9's Collection receipt client must adopt the shared pinning setup (§9). |
+| **Revision 4 (2026-12-02)** | Reconciled the design with merged main: the opt-in backend overlay already mounts Player and Collection server certificates and KeyStore-visible trust material, and Player has exact-certificate JVM clients. `pki-init` generation and Encounter/Gateway/Keycloak/Postgres roll-out remain future implementation. |
 | **Owner** | ASAD (Workstream D — Gateway/Keycloak/Vue) |
 | **Required reviewers** | IHEB (Compose/CI coordination, Player), YOUNES (Collection), KUMAR (Encounter) |
 | **Requirements** | TR-15, TR-17; supports TR-01, TR-02, TR-05, TR-13, TR-14 |
@@ -23,7 +24,7 @@ Constraints from the rest of the project:
 - Private keys and secrets must never be committed (team handover; backlog DRAFT-29 acceptance criteria).
 - Every container runs as non-root (TR-14). Player already runs as UID/GID `10001`, and Postgres as the image's `postgres` user.
 - The Vue frontend runs outside Docker and calls `https://localhost:8443` (TR-05; ADR-0001 §4).
-- Today nothing uses TLS: Player has no server TLS, and its JDBC URL is plain `jdbc:postgresql://player-postgres:5432/...`.
+- The opt-in backend overlay now supplies server and outbound pinning configuration for Player and Collection. It is not yet complete for the final backend: Gateway, Keycloak, Encounter and PostgreSQL TLS configurations remain pending.
 
 **Why revision 1's CA design was dropped.** IHEB's probes on PR #6 showed two problems with a shared project CA:
 
@@ -234,11 +235,11 @@ Run for **every hop H4–H12** with test-only keys and certificates generated in
 
 | # | Question | Owner | Blocks |
 |---|---|---|---|
-| Q1 | Revision 2 follows the literal TR-15 reading (each service's certificate is self-signed). If the instructor confirms that a project-CA design is also acceptable, we keep this design anyway unless there's a reason to switch, given the constraint and revocation problems in §1. Please check the course Security lab copy for anything stricter. | All four | Final TR-15 compliance |
-| Q2 | Does the Security lab require mutual TLS between services? This ADR uses server-auth TLS plus service JWTs and binding checks (ADR-0001). | All four | DRAFT-45 |
-| Q3 | Confirm the final Compose service names for Collection, Encounter, Keycloak and their databases, since they become SANs and pin keys. | YOUNES, KUMAR, ASAD | DRAFT-43, 44, 48 |
-| Q4 | Does CI need a TLS-enabled stack for its component tests, or only the certificate and pinning tests in §10? | IHEB | DRAFT-37 |
-| Q5 | Is at-rest encryption (DRAFT-32) expected to share this provisioning? This ADR covers data in transit only. | IHEB | DRAFT-32 |
+| ~~Q1~~ | **Resolved for repository design:** use per-service self-signed certificates, because this is the literal TR-15 interpretation and avoids a shared-CA compromise boundary. Final course-lab interpretation still requires confirmation by all four owners. | All four | Final TR-15 compliance |
+| ~~Q2~~ | **Resolved:** use server-authenticated TLS only. Service caller identity is provided by ADR-0001 service JWTs, scopes and binding checks; mutual TLS is not required unless the course lab explicitly mandates it. | All four | DRAFT-45 |
+| ~~Q3~~ | **Resolved for current names:** use `gateway`, `keycloak`, `player-service`, `collection-service`, `encounter-service`, `player-postgres`, `collection-postgres`, `encounter-postgres` and `keycloak-postgres`. Any rename requires a matching SAN and pin-bundle change in the same PR. | YOUNES, KUMAR, ASAD | DRAFT-43, 44, 48 |
+| Q4 | CI should run certificate/pinning tests and a disposable TLS-enabled Compose stack, rather than certificate tests alone. | IHEB | DRAFT-37 |
+| ~~Q5~~ | **Resolved as scope:** at-rest encryption is Issue #29 and is independent of in-transit certificate provisioning. | IHEB | DRAFT-32 |
 
 ## 12. Consequences
 
@@ -262,7 +263,7 @@ Run for **every hop H4–H12** with test-only keys and certificates generated in
 
 | Reviewer | Decision | Revision / date |
 |---|---|---|
-| ASAD | Author — PROPOSED (revision 2) | — |
+| ASAD | Author — PROPOSED | Revision 4, 2026-12-02 |
 | IHEB | AWAITING (revision 1: changes requested) | — |
 | YOUNES | AWAITING | — |
 | KUMAR | AWAITING | — |
