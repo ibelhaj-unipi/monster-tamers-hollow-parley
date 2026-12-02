@@ -32,7 +32,7 @@ class BackendComposeConfigurationTests(unittest.TestCase):
         for name, service in self.services.items():
             if name == "gateway":
                 self.assertEqual(
-                    [{"host_ip": "127.0.0.1", "target": 8080, "published": "8080", "protocol": "tcp", "mode": "ingress"}],
+                    [{"host_ip": "127.0.0.1", "target": 8443, "published": "8443", "protocol": "tcp", "mode": "ingress"}],
                     service["ports"],
                 )
             else:
@@ -46,7 +46,7 @@ class BackendComposeConfigurationTests(unittest.TestCase):
         self.assertEqual({"backend"}, set(gateway["networks"]))
         self.assertEqual({"backend"}, set(keycloak["networks"]))
         self.assertEqual("service_healthy", gateway["depends_on"]["keycloak"]["condition"])
-        self.assertEqual("http://localhost:8080/auth/realms/hollow-parley", gateway_environment["GATEWAY_OIDC_ISSUER"])
+        self.assertEqual("https://localhost:8443/auth/realms/hollow-parley", gateway_environment["GATEWAY_OIDC_ISSUER"])
         self.assertEqual(
             "http://keycloak:8080/auth/realms/hollow-parley/protocol/openid-connect/certs",
             gateway_environment["GATEWAY_OIDC_JWK_SET_URI"],
@@ -64,8 +64,16 @@ class BackendComposeConfigurationTests(unittest.TestCase):
             self.assertTrue(service["read_only"])
             self.assertEqual(["ALL"], service["cap_drop"])
             self.assertIn("no-new-privileges:true", service["security_opt"])
+        tmpfs_targets = {entry.split(":", 1)[0] for entry in keycloak["tmpfs"]}
+        self.assertIn("/opt/keycloak/data", tmpfs_targets)
+        self.assertIn("/opt/keycloak/lib/quarkus", tmpfs_targets)
         self.assertEqual(
-            {"/run/tls/player.pem", "/run/tls/collection.pem"},
+            {
+                "/run/tls/server.pem",
+                "/run/tls/server.key",
+                "/run/tls/player.pem",
+                "/run/tls/collection.pem",
+            },
             {volume["target"] for volume in gateway["volumes"]},
         )
         for volume in gateway["volumes"] + keycloak["volumes"]:

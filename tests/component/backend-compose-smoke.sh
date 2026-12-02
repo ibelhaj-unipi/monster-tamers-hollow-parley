@@ -26,21 +26,30 @@ trap cleanup EXIT
 
 umask 077
 { cat .env.example; printf '\n'; cat .env.backend.example; } |
-  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION)_TLS_.*_FILE)=' > "$fixture/smoke.env"
+  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION|GATEWAY)_TLS_.*_FILE)=' > "$fixture/smoke.env"
 printf 'GATEWAY_HOST_PORT=0\n' >> "$fixture/smoke.env"
-for service in player collection; do
+for service in gateway player collection; do
   prefix=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
-  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$service-service" \
-    -addext "subjectAltName=DNS:$service-service" \
+  if [[ "$service" == gateway ]]; then
+    subject="/CN=localhost"
+    san="subjectAltName=DNS:localhost,DNS:gateway,IP:127.0.0.1"
+  else
+    subject="/CN=$service-service"
+    san="subjectAltName=DNS:$service-service"
+  fi
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "$subject" \
+    -addext "$san" \
     -keyout "$fixture/$service.key" -out "$fixture/$service.pem" 2>/dev/null
   sudo chown 10001:10001 "$fixture/$service.key"
   chmod 644 "$fixture/$service.pem"
   {
     printf '%s_TLS_CERTIFICATE_FILE=%s/%s.pem\n' "$prefix" "$fixture" "$service"
     printf '%s_TLS_PRIVATE_KEY_FILE=%s/%s.key\n' "$prefix" "$fixture" "$service"
-    for role in ADMIN MIGRATION RUNTIME; do
-      printf '%s_DB_%s_PASSWORD=%s\n' "$prefix" "$role" "$(openssl rand -hex 24)"
-    done
+    if [[ "$service" != gateway ]]; then
+      for role in ADMIN MIGRATION RUNTIME; do
+        printf '%s_DB_%s_PASSWORD=%s\n' "$prefix" "$role" "$(openssl rand -hex 24)"
+      done
+    fi
   } >> "$fixture/smoke.env"
 done
 

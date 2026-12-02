@@ -42,6 +42,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000
       - /opt/keycloak/data:rw,noexec,nosuid,size=256m,uid=1000,gid=1000
+      - /opt/keycloak/lib/quarkus:rw,noexec,nosuid,size=256m,uid=1000,gid=1000
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -75,10 +76,13 @@ services:
     networks:
       - backend
     ports:
-      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_HOST_PORT:-8080}:8080"
+      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_HOST_PORT:-8443}:8443"
     environment:
-      GATEWAY_PORT: "8080"
-      GATEWAY_OIDC_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080/auth}/realms/hollow-parley
+      GATEWAY_PORT: "8443"
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: /run/tls/server.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /run/tls/server.key
+      GATEWAY_OIDC_ISSUER: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8443/auth}/realms/hollow-parley
       GATEWAY_OIDC_JWK_SET_URI: http://keycloak:8080/auth/realms/hollow-parley/protocol/openid-connect/certs
       GATEWAY_OIDC_AUDIENCE: hollow-parley-gateway
       GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS:-http://localhost:5173}
@@ -88,6 +92,16 @@ services:
       SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_0: /run/tls/player.pem
       SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_1: /run/tls/collection.pem
     volumes:
+      - type: bind
+        source: ${GATEWAY_TLS_CERTIFICATE_FILE:?Set the Gateway server certificate file}
+        target: /run/tls/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${GATEWAY_TLS_PRIVATE_KEY_FILE:?Set the Gateway server private key file}
+        target: /run/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
       - type: bind
         source: ${PLAYER_TLS_CERTIFICATE_FILE:?Set the Player server certificate file}
         target: /run/tls/player.pem
