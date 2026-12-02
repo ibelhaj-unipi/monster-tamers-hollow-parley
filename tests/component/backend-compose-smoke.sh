@@ -26,7 +26,7 @@ trap cleanup EXIT
 
 umask 077
 { cat .env.example; printf '\n'; cat .env.backend.example; } |
-  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION|GATEWAY)_TLS_.*_FILE)=' > "$fixture/smoke.env"
+  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION|GATEWAY)_TLS_.*_FILE|COLLECTION_OIDC_.*|COLLECTION_(JWKS|PLAYER)_TLS_CERTIFICATE_SHA256)=' > "$fixture/smoke.env"
 printf 'GATEWAY_HOST_PORT=0\n' >> "$fixture/smoke.env"
 for service in gateway player collection; do
   prefix=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
@@ -55,6 +55,7 @@ done
 
 issuer=https://player-test-identity:8443
 audience=compose-player-lifecycle
+collection_audience=compose-collection
 mkdir "$fixture/identity-tls"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=player-test-identity \
   -addext subjectAltName=DNS:player-test-identity \
@@ -62,10 +63,23 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=player-test-identity
 sudo chown 10001:10001 "$fixture/identity-tls/server.key"
 chmod 755 "$fixture/identity-tls"
 chmod 644 "$fixture/identity-tls/server.pem"
+tls_pin() {
+  openssl x509 -in "$1" -outform DER | openssl dgst -sha256 -r | cut -d ' ' -f1
+}
+jwks_pin=$(tls_pin "$fixture/identity-tls/server.pem")
+{
+  printf 'COLLECTION_OIDC_ISSUER_ADDRESS=%s\n' "${issuer#https://}"
+  printf 'COLLECTION_OIDC_JWKS_ADDRESS=%s/keys\n' "${issuer#https://}"
+  printf 'COLLECTION_OIDC_AUDIENCE=%s\n' "$collection_audience"
+  printf 'COLLECTION_JWKS_TLS_CERTIFICATE_SHA256=%s\n' "$jwks_pin"
+  printf 'COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256=%s\n' "$(tls_pin "$fixture/player.pem")"
+} >> "$fixture/smoke.env"
 keytool -importcert -noprompt -alias smoke-identity -storetype PKCS12 \
-  -keystore "$fixture/identity-trust.p12" -storepass changeit -file "$fixture/identity-tls/server.pem"
-chmod 644 "$fixture/identity-trust.p12"
-python3 tests/component/player-lifecycle-fixture.py "$fixture" "$issuer" "$audience"
+  -keystore "$fixture/backend-trust.p12" -storepass changeit -file "$fixture/identity-tls/server.pem"
+keytool -importcert -noprompt -alias smoke-player -storetype PKCS12 \
+  -keystore "$fixture/backend-trust.p12" -storepass changeit -file "$fixture/player.pem"
+chmod 644 "$fixture/backend-trust.p12"
+python3 tests/component/player-lifecycle-fixture.py "$fixture" "$issuer" "$audience" "$collection_audience"
 
 cat > "$fixture/probe.yaml" <<EOF_PROBE
 services:
@@ -91,19 +105,27 @@ services:
       PLAYER_OIDC_JWK_SET_URI: $issuer/keys
       PLAYER_OIDC_AUDIENCE: $audience
       SPRING_APPLICATION_JSON: '{"player":{"onboarding":{"worker-enabled":false}}}'
-      JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/player-identity/trust.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
+      JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/smoke/trust.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
     volumes:
-      - "$fixture/identity-trust.p12:/run/player-identity/trust.p12:ro"
+      - "$fixture/backend-trust.p12:/run/smoke/trust.p12:ro"
   player-migrator:
     image: $project-player:local
   collection-service:
     image: $project-collection:local
     ports: ["127.0.0.1::8443"]
+    environment:
+      JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/smoke/trust.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
+    volumes:
+      - "$fixture/backend-trust.p12:/run/smoke/trust.p12:ro"
   collection-migrator:
     image: $project-collection:local
 EOF_PROBE
 
 "${compose[@]}" config --quiet
+"${compose[@]}" config --format json | jq -e --arg pin "$jwks_pin" '
+  .services["collection-service"].environment |
+  .COLLECTION_JWKS_TLS_CERTIFICATE_SHA256 == $pin and
+  .COLLECTION_STARTER_ENABLED == "false"' >/dev/null
 "${compose[@]}" config --format json | jq -e '
   all(.services | to_entries[];
     if (.key == "player-service" or .key == "collection-service")
@@ -276,6 +298,20 @@ done
 test "$(probe player player /api/v1/players/me/state)" = 401
 test "$(probe collection collection /api/v1/health)" = 200
 jq -e '.status == "UP"' "$fixture/response.json"
+test "$(probe collection collection '/api/v1/species?limit=1' -H "@$fixture/collection-only.headers")" = 200
+jq -e '.items | length == 1' "$fixture/response.json" >/dev/null
+test "$(probe collection collection '/api/v1/species?limit=1' -H "@$fixture/player-only.headers")" = 401
+echo "Signed Collection catalogue request verified the stock JWKS pin with starter traffic disabled."
+
+test "$(database_query player 'SELECT count(*) FROM player_service.players')" = 0
+player_request new-identity-before-collection 404 GET /state -H "@$fixture/peer.headers"
+test "$(probe collection collection /api/v1/collection -H "@$fixture/peer.headers")" = 404
+jq -e '.code == "RESOURCE_NOT_FOUND"' "$fixture/response.json" >/dev/null
+test "$(probe collection collection /api/v1/team -H "@$fixture/peer.headers")" = 404
+player_request new-identity-after-collection 404 GET /state -H "@$fixture/peer.headers"
+test "$(database_query player 'SELECT count(*) FROM player_service.players')" = 0
+test "$(probe collection collection /api/v1/collection -H "@$fixture/collection-only.headers")" = 401
+echo "Collection GET left the new identity unprovisioned and the Player state lookup required the Player audience."
 wrong_ca_status=0
 probe collection player /api/v1/health || wrong_ca_status=$?
 test "$wrong_ca_status" = 60
@@ -295,6 +331,8 @@ done
 test "$(database_query collection 'SELECT count(*) FROM collection_service.species')" = "$species_before"
 echo "Both databases retained migration history after restart. Collection catalogue rows persisted."
 player_lifecycle
+test "$(probe collection collection /api/v1/collection -H "@$fixture/owner.headers")" = 200
+jq -e '.items == []' "$fixture/response.json" >/dev/null
 
 collection_address=$("${compose[@]}" port collection-service 8443)
 collection_port=${collection_address##*:}

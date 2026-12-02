@@ -9,13 +9,25 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -31,8 +43,15 @@ import it.unipi.monstertamers.collectionservice.persistence.Team;
 import it.unipi.monstertamers.collectionservice.persistence.TeamMember;
 import it.unipi.monstertamers.collectionservice.persistence.TeamMemberRepository;
 import it.unipi.monstertamers.collectionservice.persistence.TeamRepository;
+import it.unipi.monstertamers.collectionservice.collection.OnboardingSource;
+import it.unipi.monstertamers.collectionservice.collection.OnboardingSourceClient;
+import it.unipi.monstertamers.collectionservice.collection.PersonalCollectionService;
+import it.unipi.monstertamers.collectionservice.collection.StarterGrantDtos;
+import it.unipi.monstertamers.collectionservice.collection.StarterGrantService;
+import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptRepository;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 @Testcontainers
 class CollectionRepositoryConstraintTests {
 
@@ -66,11 +85,33 @@ class CollectionRepositoryConstraintTests {
 	@Autowired
 	private TransactionTemplate transactions;
 
+	@Autowired
+	private StarterGrantService starterGrantService;
+
+	@Autowired
+	private StarterGrantReceiptRepository starterGrantReceiptRepository;
+
+	@Autowired
+	private PersonalCollectionService personalCollectionService;
+
+	@Autowired
+	private MockMvc mockMvc;
+
+	@MockitoBean
+	private OnboardingSourceClient onboardingSourceClient;
+
 	@DynamicPropertySource
 	static void configureRuntime(DynamicPropertyRegistry registry) {
 		registry.add("COLLECTION_OIDC_ISSUER", () -> "https://identity.example.test/collection-service-test");
 		registry.add("COLLECTION_OIDC_JWK_SET_URI", () -> "https://identity.example.test/jwks");
 		registry.add("COLLECTION_OIDC_AUDIENCE", () -> "collection-service-test");
+		registry.add("collection.security.internal-audience", () -> "service-internal-test");
+		registry.add("collection.security.starter-caller-azp", () -> "player-service-test");
+		registry.add("collection.security.starter-enabled", () -> true);
+		registry.add("collection.security.jwks-certificate-sha256", () -> "a".repeat(64));
+		registry.add("collection.player.tls.certificate-sha256", () -> "b".repeat(64));
+		registry.add("collection.player.tls.identity-certificate-sha256", () -> "c".repeat(64));
+		registry.add("collection.security.starter-caller-sub", () -> "service-account-player-test");
 		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
 		registry.add("spring.datasource.username", () -> RUNTIME_USER);
 		registry.add("spring.datasource.password", () -> RUNTIME_PASSWORD);
@@ -81,6 +122,27 @@ class CollectionRepositoryConstraintTests {
 		registry.add("spring.flyway.default-schema", () -> "collection_service");
 		registry.add("spring.flyway.schemas", () -> "collection_service");
 		registry.add("spring.flyway.placeholders.runtime-role", () -> RUNTIME_USER);
+	}
+
+	@Test
+	void missingPlayerOnboardingSourceIsForbiddenThroughProviderAndPersistsNothing() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenThrow(
+				new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,
+						"Player onboarding source does not authorize this grant"));
+		String body = "{\"grantId\":\"50000000-0000-4000-8000-000000000001\",\"rulesVersion\":\"v1.0\","
+				+ "\"starterPolicyDigest\":\"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586\"}";
+
+		mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+					.with(SecurityMockMvcRequestPostProcessors.jwt()
+							.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+									.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+							.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+					.contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isEmpty();
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).isEmpty();
 	}
 
 	@Test
@@ -138,6 +200,26 @@ class CollectionRepositoryConstraintTests {
 	}
 
 	@Test
+	void runtimeCanUpdateNicknameButCannotUpdateBond() {
+		OwnedMonster monster = saveOwned(owned(UUID.randomUUID(), mossgrum(), null));
+		transactions.executeWithoutResult(status -> personalCollectionService.changeNickname(
+				monster.getPlayerId(), monster.getId(), "Riverlight"));
+		OwnedMonster updated = ownedMonsterRepository.findById(monster.getId()).orElseThrow();
+		assertThat(updated.getNickname()).isEqualTo("Riverlight");
+		assertThat(updated.getBond()).isEqualTo(1);
+		assertThat(updated.getEntryVersion()).isEqualTo(1);
+		try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME_USER, RUNTIME_PASSWORD);
+				PreparedStatement statement = connection.prepareStatement(
+						"UPDATE collection_service.owned_monster SET bond = 5 WHERE id = ?")) {
+			statement.setObject(1, monster.getId());
+			assertThatThrownBy(statement::executeUpdate).isInstanceOf(SQLException.class);
+		}
+		catch (SQLException exception) {
+			throw new AssertionError(exception);
+		}
+	}
+
+	@Test
 	void rejectsDuplicatePlayerSpeciesOwnershipButAllowsAnotherPlayersUnlock() {
 		UUID playerId = UUID.randomUUID();
 		UUID otherPlayerId = UUID.randomUUID();
@@ -149,6 +231,71 @@ class CollectionRepositoryConstraintTests {
 		assertThat(ownedMonsterRepository.findAll())
 				.filteredOn(monster -> playerId.equals(monster.getPlayerId()) || otherPlayerId.equals(monster.getPlayerId()))
 				.hasSize(2);
+	}
+
+	@Test
+	void starterGrantIsIdempotentUnderConcurrentCalls() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		UUID grantId = UUID.randomUUID();
+		StarterGrantDtos.StarterRequest request = new StarterGrantDtos.StarterRequest(grantId, "v1.0",
+				"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586");
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenReturn(new OnboardingSource(playerId, grantId,
+				"v1.0", request.starterPolicyDigest(), true, true));
+
+		var gate = new CountDownLatch(1);
+		try (var executor = Executors.newFixedThreadPool(2)) {
+			var first = executor.submit(() -> { gate.await(); return starterGrantService.grant(playerId, request); });
+			var second = executor.submit(() -> { gate.await(); return starterGrantService.grant(playerId, request); });
+			gate.countDown();
+			var firstResult = first.get(20, TimeUnit.SECONDS);
+			var secondResult = second.get(20, TimeUnit.SECONDS);
+			assertThat(firstResult.receipt()).isEqualTo(secondResult.receipt());
+			var persistedReceipt = starterGrantReceiptRepository.findByPlayerId(playerId).orElseThrow();
+			assertThat(firstResult.receipt()).isEqualTo(StarterGrantDtos.Receipt.from(persistedReceipt));
+			assertThat(firstResult.receipt().committedAt().getNano() % 1_000).isZero();
+			assertThat(java.util.List.of(firstResult.created(), secondResult.created())).containsExactlyInAnyOrder(true, false);
+		}
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isPresent()
+				.get().extracting(receipt -> receipt.getGrantId()).isEqualTo(grantId);
+	}
+
+	@Test
+	void retryAfterLostAcknowledgementReturnsThePersistedReceiptWithoutPlayer() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		UUID grantId = UUID.randomUUID();
+		String body = "{\"grantId\":\"" + grantId + "\",\"rulesVersion\":\"v1.0\","
+				+ "\"starterPolicyDigest\":\"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586\"}";
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenReturn(new OnboardingSource(playerId, grantId,
+				"v1.0", "74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586", true, true));
+
+		var firstResponse = mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+				.with(SecurityMockMvcRequestPostProcessors.jwt()
+						.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+								.claim("scope", "collection:starter-grant:write")
+								.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+						.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isCreated()).andReturn();
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenThrow(
+				new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE));
+		var replayResponse = mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+				.with(SecurityMockMvcRequestPostProcessors.jwt()
+						.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+								.claim("scope", "collection:starter-grant:write")
+								.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+						.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isOk()).andReturn();
+		assertThat(replayResponse.getResponse().getContentAsString())
+				.isEqualTo(firstResponse.getResponse().getContentAsString());
+		var persistedReceipt = starterGrantReceiptRepository.findByPlayerId(playerId).orElseThrow();
+		assertThat(replayResponse.getResponse().getContentAsString())
+				.contains(persistedReceipt.getCommittedAt().toString());
+		assertThat(persistedReceipt.getCommittedAt().getNano() % 1_000).isZero();
+		org.mockito.Mockito.verify(onboardingSourceClient, org.mockito.Mockito.times(1)).read(playerId);
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isPresent();
 	}
 
 	@Test

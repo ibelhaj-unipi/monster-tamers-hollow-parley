@@ -98,6 +98,8 @@ The default Compose project still runs Player and its PostgreSQL database. The o
 
 Use Docker Engine with Compose v2, OpenSSL, and an HTTPS OIDC issuer trusted by the application JVMs. Keep `.env`, `.env.backend` and private key material local. Copy `.env.example` to `.env` if needed, and copy `.env.backend.example` to `.env.backend`. Replace sample credentials with distinct generated passwords, set the issuer and JWKS inputs, and supply absolute host paths for each server's PEM certificate and private key. Collection issuer and JWKS settings take a host and path without the scheme because the overlay adds `https://`.
 
+Set `COLLECTION_JWKS_TLS_CERTIFICATE_SHA256` to the HTTPS JWKS leaf's SHA-256 digest, including when starter traffic is disabled. Set `COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256` for personal Collection and team reads and ensure Collection's JVM trusts the Player certificate chain. Those routes need a browser JWT with both the Collection and Player audiences. The stock overlay keeps starter grants disabled.
+
 For a development deployment, use a dedicated self-signed leaf per service with the matching DNS SAN, `player-service` or `collection-service`. Bind files must be readable by UID/GID `10001:10001` in the container. On Linux, make the key owned by UID 10001 with mode `0400` or `0600`, and protect the host directory and env files. The overlay mounts the files read-only. Mounting Collection's public leaf in Player also prepares the existing starter and reward pin settings. The overlay leaves those outbound clients disabled until their origins and service credential mounts can be configured against an approved provider.
 
 ```sh
@@ -128,7 +130,7 @@ Mount only the Player service token in that directory as `token`. Give UID/GID `
 ### Integration points
 
 - **Encounter:** Add its verified image, one-shot migrator and private PostgreSQL network and volume once Kumar's implementation lands. Attach the application to the backend network after its contracts are reviewed.
-- **Gateway and Keycloak:** The opt-in backend overlay runs Gateway and Keycloak on the backend network. Gateway routes the reviewed public API and Keycloak public auth paths only, verifies backend TLS against the mounted service certificates, and denies private paths. Keycloak bootstrap credentials are supplied through `.env.backend`; its imported realm has no stored user credentials. This local stack is HTTP-only and is not the production HTTPS entry point. Collection currently uses normal JVM HTTPS trust for its JWKS connection. The proposed pin inputs and rotation procedure remain pending in #28.
+- **Gateway and Keycloak:** The opt-in backend overlay runs Gateway and Keycloak on the backend network. Gateway routes the reviewed public API and Keycloak public auth paths only, verifies backend TLS against the mounted service certificates, and denies private paths. Keycloak bootstrap credentials are supplied through `.env.backend`; its imported realm has no stored user credentials. Configure the approved issuer, JWKS, service audiences and per-origin certificate pins before enabling backend calls. Collection verifies JWKS certificate trust and hostname and requires a matching leaf pin.
 - **Vue:** Configure the browser client with Gateway's public HTTPS URL and approved login flow once those contracts land.
 
 ### Repository structure

@@ -3,10 +3,11 @@ info:
   title: Monster Tamers Collection Service API
   version: 1.0.0
   description: >-
-    Implemented authenticated catalogue routes only. Collection and team player
-    routes remain disabled until Player issuer/subject identity mapping is
-    agreed. Internal grant and snapshot effects are disabled until their
-    source-bound service authorization contracts are implemented.
+    Authenticated catalogue and personal collection routes plus a source-bound,
+    Player-only starter grant. Personal collection routes forward the validated
+    caller JWT to Player POST /api/v1/players/me to obtain the canonical playerId.
+    Starter grants are triggered by Player after durable onboarding, never by a
+    public player client.
 servers:
   - url: https://collection-service:8443
 paths:
@@ -95,12 +96,178 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/collection:
+    get:
+      operationId: getMyCollection
+      summary: List the authenticated player's owned monsters
+      security:
+        - bearerJwt: []
+      responses:
+        '200':
+          description: The caller's collection with species details embedded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Collection' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/collection/{monsterId}:
+    parameters:
+      - name: monsterId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getMyMonster
+      summary: Read an owned monster; other players' monsters are indistinguishable from missing IDs
+      security:
+        - bearerJwt: []
+      responses:
+        '200':
+          description: The caller-owned monster.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnedMonster' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/team:
+    get:
+      operationId: getMyTeam
+      summary: Read the authenticated player's single saved ordered team
+      security:
+        - bearerJwt: []
+      responses:
+        '200':
+          description: The caller's team and current validation state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+    put:
+      operationId: saveMyTeam
+      summary: Save an ordered draft containing zero to three distinct owned species
+      description: >-
+        Species identifiers and their order come from the caller. Collection verifies each species is owned.
+        The first save uses expectedTeamVersion 0; later saves use the current version. Empty teams are saved
+        as invalid drafts with TEAM_EMPTY. One to three members are encounter-valid. A stale version returns 409.
+      security:
+        - bearerJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedTeamVersion, speciesIds]
+              properties:
+                expectedTeamVersion: { type: integer, minimum: 0 }
+                speciesIds:
+                  type: array
+                  minItems: 0
+                  maxItems: 3
+                  uniqueItems: true
+                  items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Saved team with updated version and ordered members.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotOwned' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+    patch:
+      operationId: updateMyMonsterNickname
+      summary: Change or clear the nickname; no other monster property is writable
+      security:
+        - bearerJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [nickname]
+              properties:
+                nickname: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+      responses:
+        '200':
+          description: Updated owned monster.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnedMonster' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /internal/v1/players/{playerId}/starter-grant:
+    put:
+      operationId: grantFixedStarters
+      summary: Atomically grant the fixed starters once, called by Player only
+      description: >-
+        Requires HTTPS, Player caller azp/sub, collection public and configured
+        internal audiences, and collection:starter-grant:write. A fresh grant
+        reads and validates Player's authenticated onboarding source before
+        writing. A permanent per-player receipt is committed atomically with
+        Mossgrum, Quillwick, and Glimmoth at Bond 1. Exact retries replay that
+        receipt before source lookup. Client/player-facing tokens are rejected.
+      security:
+        - internalServiceJwt: []
+      parameters:
+        - name: playerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grantId, rulesVersion, starterPolicyDigest]
+              properties:
+                grantId: { type: string, format: uuid }
+                rulesVersion: { type: string, const: v1.0 }
+                starterPolicyDigest: { type: string, const: 74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586 }
+      responses:
+        '201':
+          description: Original immutable receipt created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StarterReceipt' }
+        '200':
+          description: Original immutable receipt replayed without another grant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StarterReceipt' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Grant or source conflicts with an existing immutable result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
 components:
   securitySchemes:
     bearerJwt:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    internalServiceJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player service identity with configured audiences, azp/sub and write scope; HTTPS required.
   parameters:
     SpeciesId:
       name: speciesId
@@ -120,6 +287,26 @@ components:
           schema: { $ref: '#/components/schemas/ApiError' }
     NotFound:
       description: Species or image is not available.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Forbidden:
+      description: Caller is not the configured Player service identity or lacks the grant scope.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    DependencyUnavailable:
+      description: Player profile/onboarding dependency is unavailable; retryable is true.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Conflict:
+      description: Team version is stale.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    NotOwned:
+      description: One or more species are not owned by this player.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
@@ -150,6 +337,74 @@ components:
             kind: { type: string, enum: [STEADFAST, MIRROR, SWAY, PACK, KEYSTONE] }
             axis: { type: [string, 'null'], enum: [FORCE, CUNNING, EMPATHY, null] }
         rarity: { type: string, enum: [COMMON, UNCOMMON, RARE] }
+    Collection:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OwnedMonster' }
+    OwnedMonster:
+      type: object
+      additionalProperties: false
+      required: [monsterId, nickname, bond, obtainedAt, species]
+      properties:
+        monsterId: { type: string, format: uuid }
+        nickname: { type: [string, 'null'], maxLength: 80 }
+        bond: { type: integer, minimum: 1, maximum: 5, readOnly: true }
+        obtainedAt: { type: string, format: date-time, readOnly: true }
+        species: { $ref: '#/components/schemas/Species' }
+    StarterReceipt:
+      type: object
+      additionalProperties: false
+      required: [receiptId, playerId, grantId, rulesVersion, starterPolicyDigest, starters, collectionVersion, committedAt]
+      properties:
+        receiptId: { type: string, format: uuid }
+        playerId: { type: string, format: uuid }
+        grantId: { type: string, format: uuid }
+        rulesVersion: { type: string, const: v1.0 }
+        starterPolicyDigest: { type: string, const: 74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586 }
+        starters:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: object
+            additionalProperties: false
+            required: [species, initialBond]
+            properties:
+              species: { type: string, enum: [Mossgrum, Quillwick, Glimmoth] }
+              initialBond: { type: integer, const: 1 }
+        collectionVersion: { type: string, format: uuid }
+        committedAt: { type: string, format: date-time }
+    Team:
+      type: object
+      additionalProperties: false
+      required: [teamId, teamVersion, rulesVersion, valid, validationCodes, members, updatedAt]
+      properties:
+        teamId: { type: string, format: uuid }
+        teamVersion: { type: integer, minimum: 0 }
+        rulesVersion: { type: string, minLength: 1 }
+        valid: { type: boolean }
+        validationCodes:
+          type: array
+          items: { type: string }
+        members:
+          type: array
+          maxItems: 3
+          items: { $ref: '#/components/schemas/TeamMember' }
+        updatedAt: { type: string, format: date-time }
+    TeamMember:
+      type: object
+      additionalProperties: false
+      required: [position, speciesId, nickname, bond, monster]
+      properties:
+        position: { type: integer, minimum: 1, maximum: 3 }
+        speciesId: { type: string, format: uuid }
+        nickname: { type: [string, 'null'], maxLength: 80 }
+        bond: { type: integer, minimum: 1, maximum: 5, readOnly: true }
+        monster: { $ref: '#/components/schemas/OwnedMonster' }
     ApiError:
       type: object
       additionalProperties: false

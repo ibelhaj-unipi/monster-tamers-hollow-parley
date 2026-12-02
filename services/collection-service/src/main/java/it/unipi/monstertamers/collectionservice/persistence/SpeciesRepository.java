@@ -8,6 +8,8 @@ import org.springframework.data.domain.Pageable;
 public interface SpeciesRepository extends JpaRepository<Species, UUID> {
 	java.util.Optional<Species> findByName(String name);
 
+	java.util.List<Species> findAllByNameIn(java.util.Collection<String> names);
+
 	java.util.List<Species> findAllByOrderByIdAsc(Pageable pageable);
 
 	java.util.List<Species> findByIdGreaterThanOrderByIdAsc(UUID id, Pageable pageable);
