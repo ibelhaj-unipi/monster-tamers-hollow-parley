@@ -2,7 +2,7 @@
 
 ## Get Started
 
-The current local Compose scaffold defines a one-shot Player database migrator, the Player Service, and its dedicated PostgreSQL database. It is an interim development stack, not a complete backend or a statement of professor compliance. The Player Service has no host-published port. The app receives runtime DB credentials only; the one-shot migrator receives the schema-migration credentials.
+The current local Compose scaffold defines the Player Service and its dedicated PostgreSQL database. The opt-in backend overlay adds the Collection service, Keycloak and the API Gateway; it is still an interim development stack, not a complete backend or a statement of professor compliance. Keep local credentials in `.env.backend` and never commit that file.
 
 ### Prerequisites
 
@@ -24,6 +24,14 @@ cp .env.example .env
 ```
 
 Use distinct values for the PostgreSQL bootstrap administrator, Flyway migration role, and application runtime role. PostgreSQL receives these values during one-time role initialization, including the migration password; the long-running Player Service receives only the runtime database credentials, while the one-shot migrator receives the migration credentials. The bootstrap administrator credential is not passed to either application container. Docker-daemon administrators can inspect container environments, so this is local development configuration, not production secret management. Configure the OIDC settings for the identity provider in your local environment. Keep `.env` private and never commit it.
+
+To start the opt-in backend stack, copy `.env.backend.example` to `.env.backend`, set the database passwords, Keycloak bootstrap admin password, and local certificate file paths, then run Compose with both env files:
+
+```sh
+docker compose --env-file .env --env-file .env.backend -f compose.yaml -f compose.backend.yaml up --build
+```
+
+The Gateway is published only on the configured loopback address (default `127.0.0.1:8080`). Keycloak has no host-published port and is reachable through Gateway at `KEYCLOAK_PUBLIC_URL` (default `http://localhost:8080/auth`). Its realm import configures a PKCE-only public browser client and the Gateway audience; it contains no users or credentials. This local HTTP setup is for development only.
 
 ### Build and tests
 
@@ -118,16 +126,16 @@ Mount only the Player service token in that directory as `token`. Give UID/GID `
 ### Integration points
 
 - **Encounter:** Add its verified image, one-shot migrator and private PostgreSQL network and volume once Kumar's implementation lands. Attach the application to the backend network after its contracts are reviewed.
-- **Gateway and Keycloak:** Gateway will be the external HTTPS entry point. Route only reviewed public APIs and connect Gateway to the backend network. Run Keycloak with its own private database network. Agree on issuer, JWKS, service audiences and exact per-origin certificate pins before enabling backend calls. Collection currently uses normal JVM HTTPS trust for its JWKS connection. The proposed pin inputs and rotation procedure remain pending in #28.
+- **Gateway and Keycloak:** The opt-in backend overlay runs Gateway and Keycloak on the backend network. Gateway routes the reviewed public API and Keycloak public auth paths only, verifies backend TLS against the mounted service certificates, and denies private paths. Keycloak bootstrap credentials are supplied through `.env.backend`; its imported realm has no stored user credentials. This local stack is HTTP-only and is not the production HTTPS entry point. Collection currently uses normal JVM HTTPS trust for its JWKS connection. The proposed pin inputs and rotation procedure remain pending in #28.
 - **Vue:** Configure the browser client with Gateway's public HTTPS URL and approved login flow once those contracts land.
 
 ### Repository structure
 
 - `services/player-service/`: Player Service Spring Boot application, Maven wrapper, database migration, and tests.
 - `services/collection-service/`: Collection service foundation, catalogue and migrations.
-- `gateway/`: API Gateway area; no Gateway is included in the current stack.
+- `gateway/`: API Gateway application and container image.
 - `frontend/`: frontend area; no frontend is included in the current stack.
-- `infrastructure/`: PostgreSQL initialization SQL. Certificate and Keycloak configuration are not included yet.
+- `infrastructure/`: PostgreSQL initialization SQL and the Keycloak realm import.
 - `tests/component/`, `tests/integration/`, and `tests/performance/`: component, integration, and performance test areas.
 - `docs/api/`: the Player Service OpenAPI specification. Architecture, completed-backlog, and testing documentation are not included yet. The local recovery workspace also contains professor source documents and an internal traceability record; neither is part of the initial publication. The professor documents remain excluded until redistribution permission is confirmed.
 - `docs/team-handover.md`: team-facing status, architecture ownership, collaboration workflow, and proposed work split.

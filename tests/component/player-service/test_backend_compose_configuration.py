@@ -26,11 +26,90 @@ class BackendComposeConfigurationTests(unittest.TestCase):
     def test_only_existing_services_are_activated_without_published_ports(self):
         self.assertEqual(
             {f"{name}-{role}" for name in ("player", "collection")
-             for role in ("postgres", "migrator", "service")},
+             for role in ("postgres", "migrator", "service")} | {"keycloak", "gateway"},
             set(self.services),
         )
-        for service in self.services.values():
-            self.assertNotIn("ports", service)
+        for name, service in self.services.items():
+            if name == "gateway":
+                self.assertEqual(
+                    [{"host_ip": "127.0.0.1", "target": 8080, "published": "8080", "protocol": "tcp", "mode": "ingress"}],
+                    service["ports"],
+                )
+            else:
+                self.assertNotIn("ports", service)
+
+    def test_gateway_and_keycloak_are_private_hardened_and_resolved(self):
+        gateway = self.services["gateway"]
+        keycloak = self.services["keycloak"]
+        gateway_environment = gateway["environment"]
+
+        self.assertEqual({"backend"}, set(gateway["networks"]))
+        self.assertEqual({"backend"}, set(keycloak["networks"]))
+        self.assertEqual("service_healthy", gateway["depends_on"]["keycloak"]["condition"])
+        self.assertEqual("http://localhost:8080/auth/realms/hollow-parley", gateway_environment["GATEWAY_OIDC_ISSUER"])
+        self.assertEqual(
+            "http://keycloak:8080/auth/realms/hollow-parley/protocol/openid-connect/certs",
+            gateway_environment["GATEWAY_OIDC_JWK_SET_URI"],
+        )
+        self.assertEqual("http://keycloak:8080", gateway_environment["KEYCLOAK_SERVICE_URI"])
+        self.assertEqual("/run/tls/player.pem", gateway_environment[
+            "SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_0"
+        ])
+        self.assertEqual("/run/tls/collection.pem", gateway_environment[
+            "SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_1"
+        ])
+        self.assertEqual("10001:10001", gateway["user"])
+        self.assertEqual("1000:1000", keycloak["user"])
+        for service in (gateway, keycloak):
+            self.assertTrue(service["read_only"])
+            self.assertEqual(["ALL"], service["cap_drop"])
+            self.assertIn("no-new-privileges:true", service["security_opt"])
+        self.assertEqual(
+            {"/run/tls/player.pem", "/run/tls/collection.pem"},
+            {volume["target"] for volume in gateway["volumes"]},
+        )
+        for volume in gateway["volumes"] + keycloak["volumes"]:
+            self.assertTrue(volume["read_only"])
+            self.assertFalse(volume.get("bind", {}).get("create_host_path", False))
+        self.assertNotIn("PLAYER_TLS_PRIVATE_KEY_FILE", gateway_environment)
+        self.assertNotIn("COLLECTION_TLS_PRIVATE_KEY_FILE", gateway_environment)
+        self.assertNotIn("KEYCLOAK_ADMIN_PASSWORD", gateway_environment)
+
+        realm = json.loads((ROOT / "infrastructure/keycloak/hollow-parley-realm.json").read_text())
+        self.assertEqual("hollow-parley", realm["realm"])
+        self.assertNotIn("users", realm)
+        clients = {client["clientId"]: client for client in realm["clients"]}
+        browser = clients["hollow-parley-web"]
+        self.assertTrue(browser["publicClient"])
+        self.assertEqual("S256", browser["attributes"]["pkce.code.challenge.method"])
+        self.assertFalse(browser["directAccessGrantsEnabled"])
+        self.assertFalse(browser["serviceAccountsEnabled"])
+        self.assertNotIn("secret", browser)
+        audience_mapper = browser["protocolMappers"][0]
+        self.assertEqual("oidc-audience-mapper", audience_mapper["protocolMapper"])
+        self.assertEqual("hollow-parley-gateway", audience_mapper["config"]["included.client.audience"])
+        self.assertFalse(clients["hollow-parley-gateway"]["standardFlowEnabled"])
+
+    def test_gateway_routes_to_tls_upstreams_with_their_trusted_certificates(self):
+        gateway = self.services["gateway"]
+        gateway_environment = gateway["environment"]
+        self.assertEqual("https://player-service:8443", gateway_environment["PLAYER_SERVICE_URI"])
+        self.assertEqual("https://collection-service:8443", gateway_environment["COLLECTION_SERVICE_URI"])
+        mounts = {mount["target"]: mount for mount in gateway["volumes"]}
+        for index, name in enumerate(("player", "collection")):
+            target = f"/run/tls/{name}.pem"
+            self.assertEqual(
+                target,
+                gateway_environment[
+                    f"SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_{index}"
+                ],
+            )
+            self.assertIn(target, mounts)
+            self.assertTrue(mounts[target]["read_only"])
+            self.assertEqual(
+                {"backend", f"{name}-data"},
+                set(self.services[f"{name}-service"]["networks"]),
+            )
 
     def test_databases_and_migrators_have_disjoint_internal_networks_and_volumes(self):
         for name in ("player", "collection"):
