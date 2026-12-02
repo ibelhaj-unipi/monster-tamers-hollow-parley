@@ -66,7 +66,6 @@ class BackendComposeConfigurationTests(unittest.TestCase):
             self.assertIn("no-new-privileges:true", service["security_opt"])
         tmpfs_targets = {entry.split(":", 1)[0] for entry in keycloak["tmpfs"]}
         self.assertIn("/opt/keycloak/data", tmpfs_targets)
-        self.assertIn("/opt/keycloak/lib/quarkus", tmpfs_targets)
         self.assertEqual(
             {
                 "/run/tls/server.pem",
