@@ -163,7 +163,11 @@ class SpeciesControllerTests {
 				AUTH_NOW.minusSeconds(30), AUTH_NOW.plusSeconds(300), null);
 		String wrongAudience = encodeToken(TEST_RSA_KEY, TEST_ISSUER, "another-service",
 				AUTH_NOW.minusSeconds(30), AUTH_NOW.plusSeconds(300), null);
-		for (String token : List.of(badSignature, wrongIssuer, wrongAudience)) {
+		String missingAudience = jwtEncoder.encode(JwtEncoderParameters.from(
+				JwsHeader.with(SignatureAlgorithm.RS256).keyId(TEST_RSA_KEY.getKeyID()).build(),
+				JwtClaimsSet.builder().issuer(TEST_ISSUER).subject("player-123")
+						.issuedAt(AUTH_NOW.minusSeconds(30)).expiresAt(AUTH_NOW.plusSeconds(300)).build())).getTokenValue();
+		for (String token : List.of(badSignature, wrongIssuer, wrongAudience, missingAudience)) {
 			mockMvc.perform(get("/api/v1/species?limit=1").header("Authorization", "Bearer " + token))
 					.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
 					.andExpect(jsonPath("$.message").isNotEmpty()).andExpect(jsonPath("$.retryable").value(false))

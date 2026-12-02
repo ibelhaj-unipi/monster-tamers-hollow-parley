@@ -8,6 +8,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
@@ -19,10 +20,13 @@ import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.authorization.AuthorizationDecision;
 
 import java.time.Clock;
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 
 import it.unipi.monstertamers.collectionservice.api.ApiErrorWriter;
 
@@ -36,7 +40,12 @@ public class SecurityConfiguration {
 	}
 
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, ApiErrorWriter errors) throws Exception {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, ApiErrorWriter errors,
+			@Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String publicAudience,
+			@Value("${collection.security.internal-audience:}") String internalAudience,
+			@Value("${collection.security.starter-enabled:false}") boolean starterEnabled,
+			@Value("${collection.security.starter-caller-azp:}") String expectedAzp,
+			@Value("${collection.security.starter-caller-sub:}") String expectedSubject) throws Exception {
 		var authenticationConverter = new JwtAuthenticationConverter();
 		AuthenticationEntryPoint apiAuthenticationEntryPoint = (request, response, exception) -> errors.write(request,
 				response, org.springframework.http.HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication required.");
@@ -45,6 +54,28 @@ public class SecurityConfiguration {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(authorize -> authorize
 						.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+						.requestMatchers(HttpMethod.PUT, "/internal/v1/players/*/starter-grant")
+						.access((authentication, context) -> {
+							var authenticated = authentication.get();
+							if (!(authenticated instanceof JwtAuthenticationToken jwtAuthentication)) {
+								return new AuthorizationDecision(false);
+							}
+							Jwt token = jwtAuthentication.getToken();
+							var audiences = token.getAudience();
+							boolean allowed = starterEnabled && context.getRequest().isSecure()
+									&& !publicAudience.isBlank()
+									&& !internalAudience.isBlank()
+									&& !internalAudience.equals(publicAudience)
+									&& !expectedAzp.isBlank() && !expectedSubject.isBlank()
+									&& audiences != null && audiences.contains(publicAudience)
+									&& audiences.contains(internalAudience)
+									&& expectedAzp.equals(token.getClaimAsString("azp"))
+									&& expectedSubject.equals(token.getSubject())
+									&& hasExactStarterScope(token)
+									&& jwtAuthentication.getAuthorities().stream()
+										.anyMatch(authority -> authority.getAuthority().equals("SCOPE_collection:starter-grant:write"));
+							return new AuthorizationDecision(allowed);
+						})
 						.requestMatchers("/internal/**", "/api/v1/internal/**").denyAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(exceptions -> exceptions
@@ -62,19 +93,35 @@ public class SecurityConfiguration {
 				.build();
 	}
 
+	static boolean hasExactStarterScope(Jwt token) {
+		Object scope = token.getClaims().get("scope");
+		if (scope == null) scope = token.getClaims().get("scp");
+		if (scope instanceof String scopeText) {
+			String trimmed = scopeText.trim();
+			return trimmed.equals("collection:starter-grant:write");
+		}
+		if (scope instanceof Collection<?> scopes) {
+			return scopes.size() == 1 && scopes.contains("collection:starter-grant:write");
+		}
+		return false;
+	}
+
 	@Bean
 	JwtDecoder collectionJwtDecoder(
 			@Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
 			@Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
 			@Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String audience,
+			@Value("${collection.security.starter-enabled:false}") boolean starterEnabled,
+			@Value("${collection.security.jwks-certificate-sha256:}") String jwksPins,
 			Clock clock) {
-		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+		var https = PinnedPlayerRestClientConfiguration.jwksRestTemplate(URI.create(jwkSetUri), jwksPins, starterEnabled);
+		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).restOperations(https).build();
 		decoder.setJwtValidator(tokenValidator(issuer, audience, clock));
 		return decoder;
 	}
 
 	public static OAuth2TokenValidator<Jwt> tokenValidator(String issuer, String audience, Clock clock) {
-		OAuth2TokenValidator<Jwt> audienceValidator = token -> token.getAudience().contains(audience)
+		OAuth2TokenValidator<Jwt> audienceValidator = token -> token.getAudience() != null && token.getAudience().contains(audience)
 				? OAuth2TokenValidatorResult.success()
 				: failure("Required audience is missing");
 		return new DelegatingOAuth2TokenValidator<>(new JwtIssuerValidator(issuer),

@@ -23,7 +23,7 @@ def openssl(*arguments, data=None):
     ).stdout
 
 
-def prepare(directory, issuer, audience):
+def prepare(directory, issuer, player_audience, collection_audience):
     signing_key = directory / "jwt-signing.key"
     openssl("genrsa", "-out", str(signing_key), "2048")
     modulus = openssl("rsa", "-in", str(signing_key), "-noout", "-modulus").strip().split(b"=", 1)[1]
@@ -44,8 +44,10 @@ def prepare(directory, issuer, audience):
     header = json_part({"alg": "RS256", "kid": "player-smoke", "typ": "JWT"})
     now = int(time.time())
     for name, subject, token_audience in (
-        ("owner", "compose-player-owner", audience),
-        ("peer", "compose-player-peer", audience),
+        ("owner", "compose-player-owner", [player_audience, collection_audience]),
+        ("peer", "compose-player-peer", [player_audience, collection_audience]),
+        ("player-only", "compose-player-peer", player_audience),
+        ("collection-only", "compose-player-peer", collection_audience),
         ("wrong-audience", "compose-player-owner", "unexpected-audience"),
     ):
         claims = json_part({
@@ -61,4 +63,4 @@ def prepare(directory, issuer, audience):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    prepare(Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4])

@@ -7,6 +7,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -29,6 +30,7 @@ public class Team {
 	@Column(name = "updated_at", nullable = false)
 	private OffsetDateTime updatedAt;
 
+	@Version
 	@Column(name = "team_version", nullable = false)
 	private long teamVersion;
 
@@ -89,5 +91,11 @@ public class Team {
 	public boolean isValid() { return valid; }
 
 	public String[] getValidationCodes() { return validationCodes.clone(); }
+
+	public void saveMembers(java.util.List<OwnedMonster> members, OffsetDateTime updatedAt) {
+		this.updatedAt = updatedAt;
+		this.valid = !members.isEmpty();
+		this.validationCodes = members.isEmpty() ? new String[] { "TEAM_EMPTY" } : new String[0];
+	}
 
 }

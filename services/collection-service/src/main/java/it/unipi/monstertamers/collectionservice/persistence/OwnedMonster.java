@@ -12,6 +12,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 @Entity
 @Table(name = "owned_monster", schema = "collection_service")
@@ -32,6 +33,7 @@ public class OwnedMonster {
 	@Column(nullable = false)
 	private int bond;
 
+	@Version
 	@Column(name = "entry_version", nullable = false)
 	private long entryVersion;
 
