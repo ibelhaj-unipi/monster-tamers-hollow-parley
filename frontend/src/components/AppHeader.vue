@@ -9,6 +9,8 @@ const { auth, config } = useServices()
     <RouterLink to="/" class="header__brand">Hollow Parley</RouterLink>
     <nav v-if="auth.user.value" class="header__nav" aria-label="Main">
       <RouterLink to="/account">My account</RouterLink>
+      <RouterLink to="/collection">Collection</RouterLink>
+      <RouterLink to="/team">My team</RouterLink>
     </nav>
     <div class="header__user">
       <span v-if="config.useMocks" class="badge" title="Running against the in-browser mock Gateway">Mock API</span>

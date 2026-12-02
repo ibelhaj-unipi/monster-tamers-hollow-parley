@@ -9,7 +9,7 @@ import { toApiError, useAccount } from '@/composables/useAccount'
 import { CHARTERS, charterName } from '@/content/display'
 import { useServices } from '@/services'
 
-const { player } = useServices()
+const { auth, player } = useServices()
 const router = useRouter()
 const account = useAccount()
 
@@ -31,6 +31,7 @@ async function save() {
     saveError.value = toApiError(e)
     // Someone (another tab?) already chose: show the real, committed choice.
     if (saveError.value.code === 'CHARTER_ALREADY_SELECTED') await account.load()
+    else if (saveError.value.isUnauthenticated) await auth.signOut()
   } finally {
     saving.value = false
   }
@@ -52,7 +53,7 @@ async function save() {
 
       <form v-else class="stack" @submit.prevent="save">
         <fieldset class="choices">
-          <legend>Your Charter adds a permanent bonus to your team. You choose it once.</legend>
+          <legend>Choose once; your selection cannot be changed.</legend>
           <label v-for="c in CHARTERS" :key="c.id" class="choice" :class="{ 'choice--selected': choice === c.id }">
             <input v-model="choice" type="radio" name="charter" :value="c.id">
             <span class="choice__name">{{ c.name }}</span>

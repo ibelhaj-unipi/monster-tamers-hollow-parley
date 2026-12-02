@@ -1,5 +1,6 @@
 import { inject, type App, type InjectionKey } from 'vue'
 import { createApiClient } from '@/api/client'
+import { createCollectionApi, type CollectionApi } from '@/api/collection'
 import { createPlayerApi, type PlayerApi } from '@/api/player'
 import { createMockAuth, type AuthService } from '@/auth/auth'
 import { createOidcAuth } from '@/auth/oidcAuth'
@@ -9,6 +10,7 @@ export interface Services {
   config: AppConfig
   auth: AuthService
   player: PlayerApi
+  collection: CollectionApi
 }
 
 const ServicesKey: InjectionKey<Services> = Symbol('services')
@@ -20,7 +22,12 @@ export function createServices(config: AppConfig, auth?: AuthService): Services 
       ? createMockAuth()
       : createOidcAuth({ authority: config.oidcAuthority, clientId: config.oidcClientId }))
   const client = createApiClient({ gatewayOrigin: config.gatewayOrigin, tokens: authService })
-  return { config, auth: authService, player: createPlayerApi(client) }
+  return {
+    config,
+    auth: authService,
+    player: createPlayerApi(client),
+    collection: createCollectionApi(client),
+  }
 }
 
 export function provideServices(app: App, services: Services): void {

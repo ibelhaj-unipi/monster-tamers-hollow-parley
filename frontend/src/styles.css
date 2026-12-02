@@ -188,6 +188,48 @@ input:focus-visible {
   margin: 0;
 }
 
+.cards,
+.team-list {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.card,
+.team-list__item {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.card h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.card p {
+  margin: 4px 0 0;
+}
+
+.card__meta {
+  color: var(--muted);
+}
+
+.team-list__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.team-list__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .hint {
   color: var(--muted);
   margin-left: 8px;

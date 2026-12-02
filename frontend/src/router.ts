@@ -25,6 +25,18 @@ export function createAppRouter(auth: AuthService, history = createWebHistory())
         component: () => import('@/views/CharterView.vue'),
         meta: { requiresAuth: true, title: 'Choose your Charter' },
       },
+      {
+        path: '/collection',
+        name: 'collection',
+        component: () => import('@/views/CollectionView.vue'),
+        meta: { requiresAuth: true, title: 'My collection' },
+      },
+      {
+        path: '/team',
+        name: 'team',
+        component: () => import('@/views/TeamView.vue'),
+        meta: { requiresAuth: true, title: 'My team' },
+      },
       { path: '/auth/callback', name: 'auth-callback', component: () => import('@/views/AuthCallbackView.vue') },
       { path: '/auth/silent', name: 'auth-silent', component: () => import('@/views/AuthSilentView.vue') },
       {

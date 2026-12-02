@@ -77,4 +77,14 @@ describe('useOnboarding', () => {
     await new Promise((r) => setTimeout(r, 40))
     expect(gw.requests.length).toBe(before)
   })
+
+  it('does not invent a rules version when Player has not provided one', async () => {
+    const { api, initial } = await setup()
+    const stateWithoutVersion = { ...initial, rulesVersion: undefined }
+
+    await api().start(stateWithoutVersion)
+
+    expect(api().versionUnavailable.value).toBe(true)
+    expect(gw.requests.filter((r) => r.method === 'POST' && r.url.endsWith('/onboarding'))).toHaveLength(0)
+  })
 })

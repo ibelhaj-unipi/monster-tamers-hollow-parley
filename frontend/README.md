@@ -2,7 +2,7 @@
 
 The player-facing web app. It runs **outside Docker** and talks to the backend **only through the HTTPS Gateway** (`https://localhost:8443`), as TR-05 requires. It contains no game rules: the server decides everything, and the app only displays it.
 
-**Status (DRAFT-24):** app shell and account screens: sign-in, profile, Charter choice and starter-monster onboarding. Collection, team and encounter screens follow in DRAFT-25/26.
+**Status:** core player-facing vertical slice: sign-in, profile/state, Charter choice, starter onboarding, owned collection and saved-team editor. The UI follows the Gateway contract and does not implement gameplay rules. The contract currently marks onboarding and Collection endpoints as not implemented upstream, and Player state as partial; until those fields/routes are served, the app shows pending or API error states instead of inventing data.
 
 ## Requirements
 
@@ -21,9 +21,9 @@ npm ci
 npm run dev:mock
 ```
 
-Open http://localhost:5173. A "Mock API" badge shows in the header. Sign-in is simulated, and the Player routes are answered in the browser following `docs/api/gateway.openapi.yaml`. Nothing leaves your machine.
+Open http://localhost:5173. A "Mock API" badge shows in the header. Sign-in is simulated, and the Player routes are answered in the browser following `docs/api/gateway.openapi.yaml`. The mock still uses a placeholder rules version for onboarding and does not mock Collection routes; these fixtures are not authoritative and nothing leaves your machine.
 
-> **The mock is provisional.** Its onboarding behaviour (pending, then ready after two polls) and the `v1.0` rules version are placeholders until the Player/Collection starter-receipt flow and the rules/policy-version contract are agreed. Tests against the mock check the UI, not that flow. Real Keycloak login and registration, and browser certificate trust, still need integration tests against the real stack (DRAFT-23, DRAFT-30).
+> **The mock is provisional.** Its onboarding behaviour (pending, then ready after two polls) and the `v1.0` rules version are placeholders. The real app never falls back to this version: onboarding is sent only when Player supplies `rulesVersion`. Tests against the mock check UI behavior, not the starter-receipt flow. Real Keycloak login and registration, and browser certificate trust, still need integration tests against the real stack.
 
 **Against the real Gateway** (once DRAFT-48 brings up the Gateway and Keycloak):
 
@@ -53,6 +53,7 @@ CI runs the same checks (`.github/workflows/frontend.yml`) and also fails if `sr
 | `src/api/client.ts` | The only code that calls the backend. It refuses anything that isn't a plain `https://<gateway>/api/v1/...` path (no `..`/`.` segments, encoded dots or slashes, or backslashes, checked both before and after URL normalization), sends the bearer token and `Idempotency-Key`, sends no cookies, and turns the shared error format into `ApiError`. |
 | `src/api/schema.d.ts` | Types generated from the Gateway spec. Run `npm run gen:api` after the spec changes. |
 | `src/api/player.ts` | Player operations from the spec. |
+| `src/api/collection.ts` | Paginated species/collection reads and versioned team reads/writes from the spec. |
 | `src/auth/oidcAuth.ts` | Keycloak sign-in: Authorization Code + PKCE, tokens in memory only, silent sign-in after reload (ADR-0001 §7). |
 | `src/auth/auth.ts` | The auth interface and the mock sign-in used by `dev:mock` and tests. |
 | `src/mocks/` | The mock Gateway (MSW), used by `dev:mock` and the tests. |
@@ -62,7 +63,7 @@ CI runs the same checks (`.github/workflows/frontend.yml`) and also fails if `sr
 
 ## Rules this code follows
 
-- **Gateway only.** No request goes anywhere except the Gateway's `/api/v1/` routes. `src/gateway-only.spec.ts` checks every request the account screens make.
+- **Gateway only.** No request goes anywhere except the Gateway's `/api/v1/` routes. `src/gateway-only.spec.ts` checks every request the core slice makes.
 - **Big numbers stay strings.** Standing and `resultSeq` come as decimal strings and are shown as-is, never passed through JavaScript `Number`.
 - **One `Idempotency-Key` per user action**, reused when retrying that same action, so a retry never repeats an effect.
 - **Technical errors are not game results.** A failed or unreachable server shows an error with its reference ID, and a retry button when the server says the error is retryable.

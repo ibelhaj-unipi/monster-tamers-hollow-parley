@@ -53,4 +53,13 @@ describe('AccountView', () => {
     expect(wrapper.text()).toContain('Mediator')
     expect(wrapper.find('button.button--small').text()).toBe('Get my starters')
   })
+
+  it('does not start onboarding without a rules version from Player', async () => {
+    gw.backend.player.state.charter = 'DROVER'
+    delete gw.backend.player.state.rulesVersion
+    const { wrapper } = await mountView(AccountView, '/account')
+
+    expect(wrapper.text()).toContain('Starter setup is pending until Player provides the current rules version.')
+    expect(wrapper.find('button.button--small').exists()).toBe(false)
+  })
 })

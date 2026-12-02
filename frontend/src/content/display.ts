@@ -8,9 +8,9 @@ import type { Charter, OnboardingStatus, Rank } from '@/api/types'
  * read them from the API instead of this table.
  */
 export const CHARTERS: ReadonlyArray<{ id: Charter; name: string; blurb: string }> = [
-  { id: 'DROVER', name: 'Drover', blurb: "+1 Force to your team's total power." },
-  { id: 'WAYFINDER', name: 'Wayfinder', blurb: "+1 Cunning to your team's total power." },
-  { id: 'MEDIATOR', name: 'Mediator', blurb: "+1 Empathy to your team's total power." },
+  { id: 'DROVER', name: 'Drover', blurb: 'A permanent choice.' },
+  { id: 'WAYFINDER', name: 'Wayfinder', blurb: 'A permanent choice.' },
+  { id: 'MEDIATOR', name: 'Mediator', blurb: 'A permanent choice.' },
 ]
 
 export function charterName(id: Charter | null | undefined): string {
@@ -32,6 +32,6 @@ export function onboardingLabel(status: OnboardingStatus | undefined): string {
     case 'NOT_STARTED':
       return 'Not started'
     default:
-      return 'Unknown'
+      return 'Status not available yet'
   }
 }
