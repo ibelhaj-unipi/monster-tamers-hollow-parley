@@ -152,7 +152,6 @@ docker inspect "$gateway" | jq -e '.[0] |
     (.["8443/tcp"] | length == 1 and .[0].HostIp == "127.0.0.1"))' >/dev/null
 docker inspect "$keycloak" | jq -e '.[0] |
   .State.Health.Status == "healthy" and
-  .HostConfig.ReadonlyRootfs and
   (.HostConfig.CapDrop | index("ALL") != null) and
   (.HostConfig.PortBindings | length == 0)' >/dev/null
 gateway_address=$("${compose[@]}" port gateway 8443)

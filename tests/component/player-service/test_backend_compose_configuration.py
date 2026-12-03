@@ -66,8 +66,11 @@ class BackendComposeConfigurationTests(unittest.TestCase):
         ])
         self.assertEqual("10001:10001", gateway["user"])
         self.assertEqual("1000:1000", keycloak["user"])
+        self.assertTrue(gateway["read_only"])
+        # This Keycloak image performs Quarkus augmentation at startup; keep
+        # its root filesystem writable until the image is pre-optimized.
+        self.assertNotIn("read_only", keycloak)
         for service in (gateway, keycloak):
-            self.assertTrue(service["read_only"])
             self.assertEqual(["ALL"], service["cap_drop"])
             self.assertIn("no-new-privileges:true", service["security_opt"])
         tmpfs_targets = {entry.split(":", 1)[0] for entry in keycloak["tmpfs"]}
