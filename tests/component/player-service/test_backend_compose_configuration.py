@@ -32,7 +32,13 @@ class BackendComposeConfigurationTests(unittest.TestCase):
         for name, service in self.services.items():
             if name == "gateway":
                 self.assertEqual(
-                    [{"host_ip": "127.0.0.1", "target": 8443, "published": "8443", "protocol": "tcp", "mode": "ingress"}],
+                    [{
+                        "host_ip": "127.0.0.1",
+                        "target": 8443,
+                        "published": "8444",
+                        "protocol": "tcp",
+                        "mode": "ingress",
+                    }],
                     service["ports"],
                 )
             else:
@@ -46,7 +52,7 @@ class BackendComposeConfigurationTests(unittest.TestCase):
         self.assertEqual({"backend"}, set(gateway["networks"]))
         self.assertEqual({"backend"}, set(keycloak["networks"]))
         self.assertEqual("service_healthy", gateway["depends_on"]["keycloak"]["condition"])
-        self.assertEqual("https://localhost:8443/auth/realms/hollow-parley", gateway_environment["GATEWAY_OIDC_ISSUER"])
+        self.assertEqual("https://localhost:8444/auth/realms/hollow-parley", gateway_environment["GATEWAY_OIDC_ISSUER"])
         self.assertEqual(
             "http://keycloak:8080/auth/realms/hollow-parley/protocol/openid-connect/certs",
             gateway_environment["GATEWAY_OIDC_JWK_SET_URI"],
@@ -159,8 +165,9 @@ class BackendComposeConfigurationTests(unittest.TestCase):
 
     def test_tls_mounts_are_read_only_and_server_keys_stay_with_their_owner(self):
         expected = {
-            "player": {"/run/tls/server.pem", "/run/tls/server.key", "/run/tls/collection.pem"},
-            "collection": {"/run/tls/server.pem", "/run/tls/server.key"},
+            "player": {"/run/tls/server.pem", "/run/tls/server.key", "/run/tls/collection.pem",
+                       "/run/tls/truststore.p12"},
+            "collection": {"/run/tls/server.pem", "/run/tls/server.key", "/run/tls/truststore.p12"},
         }
         for name, paths in expected.items():
             app = self.services[f"{name}-service"]

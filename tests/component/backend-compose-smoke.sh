@@ -26,7 +26,7 @@ trap cleanup EXIT
 
 umask 077
 { cat .env.example; printf '\n'; cat .env.backend.example; } |
-  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION|GATEWAY)_TLS_.*_FILE|COLLECTION_OIDC_.*|COLLECTION_(JWKS|PLAYER)_TLS_CERTIFICATE_SHA256)=' > "$fixture/smoke.env"
+  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION|GATEWAY)_TLS_.*_FILE|DEV_TRUSTSTORE_(FILE|PASSWORD)|COLLECTION_OIDC_.*|COLLECTION_(JWKS|PLAYER)_TLS_CERTIFICATE_SHA256)=' > "$fixture/smoke.env"
 printf 'GATEWAY_HOST_PORT=0\n' >> "$fixture/smoke.env"
 for service in gateway player collection; do
   prefix=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
@@ -79,6 +79,10 @@ keytool -importcert -noprompt -alias smoke-identity -storetype PKCS12 \
 keytool -importcert -noprompt -alias smoke-player -storetype PKCS12 \
   -keystore "$fixture/backend-trust.p12" -storepass changeit -file "$fixture/player.pem"
 chmod 644 "$fixture/backend-trust.p12"
+{
+  printf 'DEV_TRUSTSTORE_FILE=%s/backend-trust.p12\n' "$fixture"
+  printf 'DEV_TRUSTSTORE_PASSWORD=changeit\n'
+} >> "$fixture/smoke.env"
 python3 tests/component/player-lifecycle-fixture.py "$fixture" "$issuer" "$audience" "$collection_audience"
 
 cat > "$fixture/probe.yaml" <<EOF_PROBE
