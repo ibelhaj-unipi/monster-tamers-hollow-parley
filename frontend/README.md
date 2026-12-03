@@ -1,6 +1,6 @@
 # Hollow Parley frontend (Vue)
 
-The player-facing web app. It runs **outside Docker** and talks to the backend **only through the HTTPS Gateway** (`https://localhost:8443`), as TR-05 requires. It contains no game rules: the server decides everything, and the app only displays it.
+The player-facing web app. It runs **outside Docker** and talks to the backend **only through the HTTPS Gateway** (`https://localhost:8444`), as TR-05 requires. It contains no game rules: the server decides everything, and the app only displays it.
 
 **Status:** core player-facing vertical slice: sign-in, profile/state, Charter choice, starter onboarding, owned collection and saved-team editor. The UI follows the Gateway contract and does not implement gameplay rules. The contract currently marks onboarding and Collection endpoints as not implemented upstream, and Player state as partial; until those fields/routes are served, the app shows pending or API error states instead of inventing data.
 
@@ -21,17 +21,20 @@ npm ci
 npm run dev:mock
 ```
 
-Open http://localhost:5173. A "Mock API" badge shows in the header. Sign-in is simulated, and the Player routes are answered in the browser following `docs/api/gateway.openapi.yaml`. The mock still uses a placeholder rules version for onboarding and does not mock Collection routes; these fixtures are not authoritative and nothing leaves your machine.
+Open http://localhost:5174. A "Mock API" badge shows in the header. Sign-in is simulated, and the Player routes are answered in the browser following `docs/api/gateway.openapi.yaml`. The mock still uses a placeholder rules version for onboarding and does not mock Collection routes; these fixtures are not authoritative and nothing leaves your machine.
 
 > **The mock is provisional.** Its onboarding behaviour (pending, then ready after two polls) and the `v1.0` rules version are placeholders. The real app never falls back to this version: onboarding is sent only when Player supplies `rulesVersion`. Tests against the mock check UI behavior, not the starter-receipt flow. Real Keycloak login and registration, and browser certificate trust, still need integration tests against the real stack.
 
-**Against the real Gateway** (once DRAFT-48 brings up the Gateway and Keycloak):
+**Against the local Gateway and Keycloak:**
 
 ```sh
-npm run dev
+cd ..
+pwsh -File scripts/start-local-demo.ps1
+cd frontend
+npm run dev -- --port 5174
 ```
 
-Your browser must trust the local CA first (ADR-0002 §7), or every API call fails. The defaults point at `https://localhost:8443` and the `hollow-parley` realm. To override them, copy `.env.example` to `.env.local` (ignored by Git). None of the values are secrets.
+Before signing in, trust the Gateway certificate printed by the startup script. The local settings use `https://localhost:8444` and the `hollow-parley` realm. The starter-grant client remains disabled in the default local stack, so new accounts have no starter creatures yet.
 
 ## Checks
 

@@ -2,8 +2,7 @@ name: Continuous integration
 
 on:
   pull_request:
-    branches:
-      - main
+    types: [opened, synchronize, reopened, edited]
   push:
     branches:
       - main
@@ -16,6 +15,144 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runtime-image:
+    name: ${{ matrix.target }} runtime image scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [player-service, collection-service, gate-fixture]
+    env:
+      IMAGE_REF: monster-tamers/${{ matrix.target }}:${{ github.sha }}
+    steps:
+      - name: Check out source
+        if: matrix.target != 'gate-fixture'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build runtime image
+        id: runtime-build
+        if: matrix.target != 'gate-fixture'
+        working-directory: services/${{ matrix.target }}
+        run: |
+          docker build --tag "$IMAGE_REF" .
+          docker image inspect --format 'Image ID {{.Id}}' "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build disposable gate fixtures
+        if: matrix.target == 'gate-fixture'
+        run: |
+          fixture_dir=$(mktemp -d)
+          cd "$fixture_dir"
+          printf 'scan fixture\n' > fixture.txt
+          printf 'FROM scratch\nCOPY fixture.txt /fixture.txt\n' | docker build -f - --tag "$IMAGE_REF-clean" .
+          curl --fail --silent --show-error --retry 3 --max-time 60 \
+            https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.14.1/log4j-core-2.14.1.jar \
+            --output log4j-core-2.14.1.jar
+          printf '%s  %s\n' ade7402a70667a727635d5c4c29495f4ff96f061f12539763f6f123973b465b0 log4j-core-2.14.1.jar | sha256sum --check
+          printf 'FROM scratch\nCOPY log4j-core-2.14.1.jar /log4j-core-2.14.1.jar\n' | docker build -f - --tag "$IMAGE_REF" .
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@ff1b8b060f23b650436d419b5e13f67f5d4c3087 # v0.2.2
+        with:
+          version: v0.76.2
+          cache: false
+
+      - name: Apply runtime vulnerability gate
+        shell: bash
+        env:
+          SCAN_TARGET: ${{ matrix.target }}
+        run: |
+          scan_options=(--image-src docker --scanners vuln --severity HIGH,CRITICAL --format json --exit-code 42)
+          if [[ "$SCAN_TARGET" != gate-fixture ]]; then
+            status=0
+            trivy image "${scan_options[@]}" --output runtime-trivy.json "$IMAGE_REF" || status=$?
+            if [[ "$status" == 42 ]]; then
+              jq -r '.Results[]?.Vulnerabilities[]? |
+                [.Severity, .VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // "")] |
+                @tsv' runtime-trivy.json
+            fi
+            exit "$status"
+          fi
+
+          trivy image "${scan_options[@]}" --output clean-trivy.json "$IMAGE_REF-clean"
+          jq -e '[.Results[]?.Vulnerabilities[]?] | length == 0' clean-trivy.json
+
+          status=0
+          trivy image "${scan_options[@]}" --output runtime-trivy.json "$IMAGE_REF" || status=$?
+          if [[ "$status" != 42 ]]; then
+            echo "Expected Trivy vulnerability exit 42, got $status" >&2
+            exit 1
+          fi
+          jq -e 'any(.Results[]?.Vulnerabilities[]?;
+            .VulnerabilityID == "CVE-2021-44228" and
+            (.Severity == "HIGH" or .Severity == "CRITICAL"))' runtime-trivy.json
+          echo "Clean fixture passed and vulnerable fixture was rejected (CVE-2021-44228)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload runtime scan report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.target }}-runtime-scan
+          path: |
+            runtime-trivy.json
+            clean-trivy.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Verify non-root runtime and HTTPS startup
+        if: "!cancelled() && steps.runtime-build.outcome == 'success'"
+        shell: bash
+        env:
+          SMOKE_SERVICE: ${{ matrix.target }}
+        run: bash tests/component/runtime-image-smoke.sh
+
+  collection-service:
+    name: Collection Service checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Collection Maven tests and SpotBugs
+        working-directory: services/collection-service
+        run: sh ./mvnw -B clean verify spotbugs:check
+
+  gateway:
+    name: Gateway checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Gateway Maven tests and package
+        working-directory: gateway
+        run: ../mvnw -B clean verify
+      - name: Run Gateway and Keycloak Compose component tests
+        run: python3 -m unittest discover -s tests/component/player-service -p 'test_backend_compose_configuration.py' -v
+
+  backend-compose:
+    name: Player, Collection, Gateway and Keycloak Compose smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Start and verify the disposable backend
+        run: bash tests/component/backend-compose-smoke.sh
+
   player-service:
     name: Player Service checks
     runs-on: ubuntu-24.04
@@ -49,6 +186,45 @@ jobs:
         id: component-tests
         run: set -o pipefail; python3 -m unittest discover -s tests/component/player-service -v 2>&1 | tee component-tests.log
 
+      - name: Validate Player and Collection consumer OpenAPI contracts
+        run: |
+          python3 -m venv "$RUNNER_TEMP/player-contracts"
+          "$RUNNER_TEMP/player-contracts/bin/pip" install openapi-spec-validator==0.9.0
+          "$RUNNER_TEMP/player-contracts/bin/python" - <<'PY'
+          import yaml
+          from openapi_spec_validator import validate
+          for path in ("docs/api/player-service.openapi.yaml", "docs/api/collection-starter-consumer.openapi.yaml"):
+              with open(path, encoding="utf-8") as source:
+                  document = yaml.safe_load(source)
+                  validate(document)
+              schemes = document.get("components", {}).get("securitySchemes", {})
+              requirements = list(document.get("security", []))
+              for item in document.get("paths", {}).values():
+                  for method, operation in item.items():
+                      if method in {"get", "put", "post", "delete", "options", "head", "patch", "trace"}:
+                          requirements.extend(operation.get("security", []))
+              for requirement in requirements:
+                  assert set(requirement) <= set(schemes), f"Undefined security scheme in {path}: {requirement}"
+              print(f"Validated {path}")
+          PY
+
+      - name: Set up Node.js for HTTPS component tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Install Newman
+        run: npm install --prefix "$RUNNER_TEMP/player-newman" newman@6.2.3 --no-audit --no-fund
+
+      - name: Run registration, reward and onboarding HTTPS component tests
+        id: https-tests
+        working-directory: services/player-service
+        run: >-
+          ./mvnw -B -Dtest=PlayerLiveComponentTests,PlayerRewardLiveTests,PlayerOnboardingLiveTests
+          -Dplayer.live=true -Dplayer.reward.live=true -Dplayer.onboarding.live=true
+          -Dplayer.newman="$RUNNER_TEMP/player-newman/node_modules/.bin/newman"
+          -Dsurefire.reportNameSuffix=live test
+
       - name: Scan Player Service Maven dependencies with Trivy
         id: trivy-scan
         uses: aquasecurity/trivy-action@76071ef0d7ec797419534a183b498b4d6366cf37 # v0.31.0
@@ -70,6 +246,7 @@ jobs:
           MAVEN_STATUS: ${{ steps.maven-tests.outcome }}
           SPOTBUGS_STATUS: ${{ steps.spotbugs.outcome }}
           COMPONENT_STATUS: ${{ steps.component-tests.outcome }}
+          HTTPS_STATUS: ${{ steps.https-tests.outcome }}
           TRIVY_STATUS: ${{ steps.trivy-scan.outcome }}
         run: |
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
@@ -78,12 +255,19 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          reports = glob.glob("services/player-service/target/surefire-reports/TEST-*.xml")
+          reports = [path for path in glob.glob("services/player-service/target/surefire-reports/TEST-*.xml")
+                     if not path.endswith("-live.xml")]
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           for report in reports:
               root = ET.parse(report).getroot()
               for key in totals:
                   totals[key] += int(root.attrib.get(key, 0))
+
+          live = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for report in glob.glob("services/player-service/target/surefire-reports/TEST-*-live.xml"):
+              root = ET.parse(report).getroot()
+              for key in live:
+                  live[key] += int(root.attrib.get(key, 0))
 
           component_counts = "not reported"
           try:
@@ -100,6 +284,7 @@ jobs:
           print(f"- Job: **{os.environ['JOB_STATUS']}**")
           print(f"- Maven tests: {totals['tests']} total, {totals['failures']} failures, {totals['errors']} errors, {totals['skipped']} skipped ({os.environ['MAVEN_STATUS'] or 'not run'}).")
           print(f"- Component tests: {component_counts} ({os.environ['COMPONENT_STATUS'] or 'not run'}).")
+          print(f"- HTTPS component tests: {live['tests']} total, {live['failures']} failures, {live['errors']} errors, {live['skipped']} skipped ({os.environ['HTTPS_STATUS'] or 'not run'}).")
           print(f"- SpotBugs: **{os.environ['SPOTBUGS_STATUS'] or 'not run'}**.")
           print(f"- Trivy dependency scan: **{os.environ['TRIVY_STATUS'] or 'not run'}**.")
           PY

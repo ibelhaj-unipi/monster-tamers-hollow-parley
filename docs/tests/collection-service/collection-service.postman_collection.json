@@ -1,0 +1,826 @@
+{
+    "info":  {
+                 "_postman_id":  "fc61534a-47ea-4af0-8e4b-9a12c90e8383",
+                 "name":  "Monster Tamers Collection Service",
+                 "schema":  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+                 "description":  "Enabled routes only. Configure a verified TLS trust chain and a valid player JWT before running authenticated requests."
+             },
+    "variable":  [
+                     {
+                         "key":  "collection_base_url",
+                         "value":  "https://localhost:8443"
+                     },
+                     {
+                         "key":  "collection_jwt",
+                         "value":  ""
+                     },
+                     {
+                         "key":  "player_service_jwt",
+                         "value":  ""
+                     },
+                     {
+                         "key":  "species_id",
+                         "value":  "10000000-0000-4000-8000-000000000001"
+                     },
+                     {
+                         "key":  "unknown_species_id",
+                         "value":  "10000000-0000-4000-8000-000000000099"
+                     },
+                     {
+                         "key":  "monster_id",
+                         "value":  ""
+                     },
+                     {
+                         "key":  "other_player_monster_id",
+                         "value":  ""
+                     },
+                     {
+                         "key":  "player_id",
+                         "value":  ""
+                     },
+                     {
+                         "key":  "grant_id",
+                         "value":  ""
+                     },
+                     {
+                         "key":  "starter_policy_digest",
+                         "value":  "74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586"
+                     },
+                     {
+                         "key":  "owned_species_id",
+                         "value":  "10000000-0000-4000-8000-000000000001"
+                     },
+                     {
+                         "key":  "unowned_species_id",
+                         "value":  "10000000-0000-4000-8000-000000000099"
+                     },
+                     {
+                         "key":  "team_version",
+                         "value":  "0"
+                     }
+                 ],
+    "item":  [
+                 {
+                     "name":  "Health",
+                     "item":  [
+                                  {
+                                      "name":  "Valid health check",
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/health"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns healthy\u0027, () =\u003e pm.response.to.have.status(200));",
+                                                                                    "pm.test(\u0027has UP status\u0027, () =\u003e pm.expect(pm.response.json().status).to.eql(\u0027UP\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Unknown health path returns standard 404",
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/health/missing"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns not found\u0027, () =\u003e pm.response.to.have.status(404));",
+                                                                                    "pm.test(\u0027uses shared error shape\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027, \u0027message\u0027, \u0027retryable\u0027, \u0027correlationId\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  }
+                              ]
+                 },
+                 {
+                     "name":  "Species catalogue",
+                     "item":  [
+                                  {
+                                      "name":  "Valid first page",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species?limit=3"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns a page\u0027, () =\u003e pm.response.to.have.status(200));",
+                                                                                    "const body = pm.response.json();",
+                                                                                    "pm.test(\u0027uses cursor and versioned species contract\u0027, () =\u003e { pm.expect(body).to.have.all.keys(\u0027items\u0027, \u0027nextCursor\u0027); pm.expect(body.items[0]).to.have.all.keys(\u0027speciesId\u0027, \u0027speciesVersion\u0027, \u0027name\u0027, \u0027imageUrl\u0027, \u0027baseAttributes\u0027, \u0027habitat\u0027, \u0027trait\u0027, \u0027rarity\u0027); });"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Invalid zero limit",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species?limit=0"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns bad request\u0027, () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\u0027uses shared error shape\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027, \u0027message\u0027, \u0027retryable\u0027, \u0027correlationId\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Unauthenticated catalogue request",
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species?limit=3"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027requires authentication\u0027, () =\u003e pm.response.to.have.status(401));",
+                                                                                    "pm.test(\u0027uses shared error shape\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027, \u0027message\u0027, \u0027retryable\u0027, \u0027correlationId\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  }
+                              ]
+                 },
+                 {
+                     "name":  "Species details",
+                     "item":  [
+                                  {
+                                      "name":  "Valid species details",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species/{{species_id}}"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns species\u0027, () =\u003e pm.response.to.have.status(200));",
+                                                                                    "pm.test(\u0027contains v1 fields\u0027, () =\u003e pm.expect(pm.response.json().speciesVersion).to.eql(\u0027v1.0\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Malformed species ID",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species/not-a-uuid"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns bad request\u0027, () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\u0027error code is stable\u0027, () =\u003e pm.expect(pm.response.json().code).to.eql(\u0027INVALID_REQUEST\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Unknown species ID",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species/{{unknown_species_id}}"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns not found\u0027, () =\u003e pm.response.to.have.status(404));",
+                                                                                    "pm.test(\u0027error code is stable\u0027, () =\u003e pm.expect(pm.response.json().code).to.eql(\u0027RESOURCE_NOT_FOUND\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  }
+                              ]
+                 },
+                 {
+                     "name":  "Species image",
+                     "item":  [
+                                  {
+                                      "name":  "Valid species image",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species/{{species_id}}/image"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns SVG\u0027, () =\u003e { pm.response.to.have.status(200); pm.expect(pm.response.headers.get(\u0027Content-Type\u0027)).to.include(\u0027image/svg+xml\u0027); });",
+                                                                                    "pm.test(\u0027is cached\u0027, () =\u003e pm.expect(pm.response.headers.get(\u0027Cache-Control\u0027)).to.include(\u0027max-age=86400\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Malformed image species ID",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species/not-a-uuid/image"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns bad request\u0027, () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\u0027error code is stable\u0027, () =\u003e pm.expect(pm.response.json().code).to.eql(\u0027INVALID_REQUEST\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Unknown image species ID",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/species/{{unknown_species_id}}/image"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns not found\u0027, () =\u003e pm.response.to.have.status(404));",
+                                                                                    "pm.test(\u0027error code is stable\u0027, () =\u003e pm.expect(pm.response.json().code).to.eql(\u0027RESOURCE_NOT_FOUND\u0027));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  }
+                              ]
+                 },
+                 {
+                     "name":  "Personal collection",
+                     "item":  [
+                                  {
+                                      "name":  "Valid own collection",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/collection"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns own collection\u0027, () =\u003e pm.response.to.have.status(200));",
+                                                                                    "pm.test(\u0027contains embedded species\u0027, () =\u003e { const body = pm.response.json(); pm.expect(body.items).to.be.an(\u0027array\u0027); if (body.items.length) pm.expect(body.items[0]).to.have.property(\u0027species\u0027); });"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Unauthenticated collection request",
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/collection"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027requires authentication\u0027, () =\u003e pm.response.to.have.status(401));",
+                                                                                    "pm.test(\u0027uses shared error shape\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027, \u0027message\u0027, \u0027retryable\u0027, \u0027correlationId\u0027)); "
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Valid owned monster details",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/collection/{{monster_id}}"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns owned monster\u0027, () =\u003e pm.response.to.have.status(200));",
+                                                                                    "pm.test(\u0027bond is server controlled\u0027, () =\u003e pm.expect(pm.response.json().bond).to.be.within(1, 5));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Another player\u0027s monster is hidden",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/collection/{{other_player_monster_id}}"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027hides foreign monster as not found\u0027, () =\u003e pm.response.to.have.status(404));",
+                                                                                    "pm.test(\u0027uses standard not found error\u0027, () =\u003e pm.expect(pm.response.json().code).to.eql(\u0027RESOURCE_NOT_FOUND\u0027)); "
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Valid nickname update",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "PATCH",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "raw",
+                                                                   "raw":  "{\"nickname\":\"Riverlight\"}"
+                                                               },
+                                                      "url":  "{{collection_base_url}}/api/v1/collection/{{monster_id}}"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027updates nickname\u0027, () =\u003e pm.response.to.have.status(200));",
+                                                                                    "pm.test(\u0027bond remains server controlled\u0027, () =\u003e pm.expect(pm.response.json().bond).to.be.within(1, 5));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Bond cannot be edited",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{collection_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "PATCH",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "raw",
+                                                                   "raw":  "{\"nickname\":\"Riverlight\",\"bond\":5}"
+                                                               },
+                                                      "url":  "{{collection_base_url}}/api/v1/collection/{{monster_id}}"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027rejects extra bond field\u0027, () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\u0027uses standard invalid request error\u0027, () =\u003e pm.expect(pm.response.json().code).to.eql(\u0027INVALID_REQUEST\u0027)); "
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  }
+                              ]
+                 },
+                 {
+                     "name":  "Starter grant (Player internal only)",
+                     "item":  [
+                                  {
+                                      "name":  "Valid idempotent starter grant",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{player_service_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "PUT",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "raw",
+                                                                   "raw":  "{\"grantId\":\"{{grant_id}}\",\"rulesVersion\":\"v1.0\",\"starterPolicyDigest\":\"{{starter_policy_digest}}\"}"
+                                                               },
+                                                      "url":  "{{collection_base_url}}/internal/v1/players/{{player_id}}/starter-grant"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027creates or replays original receipt\u0027, () =\u003e pm.expect([200, 201]).to.include(pm.response.code));",
+                                                                                    "pm.test(\u0027receipt has fixed starters\u0027, () =\u003e pm.expect(pm.response.json().starters.map(item =\u003e item.species)).to.eql([\u0027Mossgrum\u0027, \u0027Quillwick\u0027, \u0027Glimmoth\u0027]));"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "name":  "Invalid starter grant request",
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "bearer",
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "value":  "{{player_service_jwt}}",
+                                                                                      "type":  "string"
+                                                                                  }
+                                                                              ]
+                                                               },
+                                                      "method":  "PUT",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "raw",
+                                                                   "raw":  "{\"grantId\":\"bad-id\",\"rulesVersion\":\"v1.0\",\"starterPolicyDigest\":\"{{starter_policy_digest}}\",\"species\":\"Cheater\"}"
+                                                               },
+                                                      "url":  "{{collection_base_url}}/internal/v1/players/{{player_id}}/starter-grant"
+                                                  },
+                                      "event":  [
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027rejects extra or malformed grant input\u0027, () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\u0027uses standard invalid request error\u0027, () =\u003e pm.expect(pm.response.json().code).to.eql(\u0027INVALID_REQUEST\u0027)); "
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ]
+                                  }
+                              ]
+                 },
+                 {
+                     "name":  "Ordered team",
+                     "item":  [
+                                  {
+                                      "request":  {
+                                                      "url":  "{{collection_base_url}}/api/v1/team",
+                                                      "method":  "PUT",
+                                                      "body":  {
+                                                                   "raw":  "{\"expectedTeamVersion\":{{team_version}},\"speciesIds\":[\"{{owned_species_id}}\"]}",
+                                                                   "mode":  "raw"
+                                                               },
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "auth":  {
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "type":  "string",
+                                                                                      "value":  "{{collection_jwt}}"
+                                                                                  }
+                                                                              ],
+                                                                   "type":  "bearer"
+                                                               }
+                                                  },
+                                      "name":  "Save ordered owned team",
+                                      "event":  [
+                                                    {
+                                                        "script":  {
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns saved team\u0027, () =\u003e pm.response.to.have.status(200));",
+                                                                                    "const t = pm.response.json(); pm.test(\u0027ordered team has versioned validation data\u0027, () =\u003e { pm.expect(t).to.have.all.keys(\u0027teamId\u0027,\u0027teamVersion\u0027,\u0027rulesVersion\u0027,\u0027valid\u0027,\u0027validationCodes\u0027,\u0027members\u0027,\u0027updatedAt\u0027); pm.expect(t.members[0].speciesId).to.eql(pm.environment.get(\u0027owned_species_id\u0027)); }); pm.environment.set(\u0027team_version\u0027, t.teamVersion);"
+                                                                                ],
+                                                                       "type":  "text/javascript"
+                                                                   },
+                                                        "listen":  "test"
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/team",
+                                                      "auth":  {
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "type":  "string",
+                                                                                      "value":  "{{collection_jwt}}"
+                                                                                  }
+                                                                              ],
+                                                                   "type":  "bearer"
+                                                               }
+                                                  },
+                                      "name":  "Read saved team",
+                                      "event":  [
+                                                    {
+                                                        "script":  {
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027returns caller team\u0027, () =\u003e pm.response.to.have.status(200));",
+                                                                                    "pm.test(\u0027preserves one ordered member\u0027, () =\u003e pm.expect(pm.response.json().members).to.have.length(1));"
+                                                                                ],
+                                                                       "type":  "text/javascript"
+                                                                   },
+                                                        "listen":  "test"
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "request":  {
+                                                      "url":  "{{collection_base_url}}/api/v1/team",
+                                                      "method":  "PUT",
+                                                      "body":  {
+                                                                   "raw":  "{\"expectedTeamVersion\":0,\"speciesIds\":[\"{{owned_species_id}}\"]}",
+                                                                   "mode":  "raw"
+                                                               },
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "auth":  {
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "type":  "string",
+                                                                                      "value":  "{{collection_jwt}}"
+                                                                                  }
+                                                                              ],
+                                                                   "type":  "bearer"
+                                                               }
+                                                  },
+                                      "name":  "Reject stale version",
+                                      "event":  [
+                                                    {
+                                                        "script":  {
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027rejects stale team version\u0027, () =\u003e pm.response.to.have.status(409));",
+                                                                                    "pm.test(\u0027uses shared error schema\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027,\u0027message\u0027,\u0027retryable\u0027,\u0027correlationId\u0027));"
+                                                                                ],
+                                                                       "type":  "text/javascript"
+                                                                   },
+                                                        "listen":  "test"
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "request":  {
+                                                      "url":  "{{collection_base_url}}/api/v1/team",
+                                                      "method":  "PUT",
+                                                      "body":  {
+                                                                   "raw":  "{\"expectedTeamVersion\":{{team_version}},\"speciesIds\":[\"{{unowned_species_id}}\"]}",
+                                                                   "mode":  "raw"
+                                                               },
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/json"
+                                                                     }
+                                                                 ],
+                                                      "auth":  {
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "type":  "string",
+                                                                                      "value":  "{{collection_jwt}}"
+                                                                                  }
+                                                                              ],
+                                                                   "type":  "bearer"
+                                                               }
+                                                  },
+                                      "name":  "Reject unowned species",
+                                      "event":  [
+                                                    {
+                                                        "script":  {
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027rejects species not owned by caller\u0027, () =\u003e pm.response.to.have.status(422));",
+                                                                                    "pm.test(\u0027uses shared error schema\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027,\u0027message\u0027,\u0027retryable\u0027,\u0027correlationId\u0027));"
+                                                                                ],
+                                                                       "type":  "text/javascript"
+                                                                   },
+                                                        "listen":  "test"
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "request":  {
+                                                      "method":  "GET",
+                                                      "url":  "{{collection_base_url}}/api/v1/team",
+                                                      "auth":  {
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "type":  "string",
+                                                                                      "value":  "malformed.invalid.token"
+                                                                                  }
+                                                                              ],
+                                                                   "type":  "bearer"
+                                                               }
+                                                  },
+                                      "name":  "Reject malformed player JWT",
+                                      "event":  [
+                                                    {
+                                                        "script":  {
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027rejects invalid JWT\u0027, () =\u003e pm.response.to.have.status(401));",
+                                                                                    "pm.test(\u0027uses shared error schema\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027,\u0027message\u0027,\u0027retryable\u0027,\u0027correlationId\u0027));"
+                                                                                ],
+                                                                       "type":  "text/javascript"
+                                                                   },
+                                                        "listen":  "test"
+                                                    }
+                                                ]
+                                  }
+                              ]
+                 }
+             ]
+}

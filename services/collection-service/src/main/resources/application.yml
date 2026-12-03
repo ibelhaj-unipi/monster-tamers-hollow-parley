@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: collection-service
+  datasource:
+    url: ${COLLECTION_DB_URL:jdbc:postgresql://localhost:5432/collection_db}
+    username: ${COLLECTION_DB_RUNTIME_USER}
+    password: ${COLLECTION_DB_RUNTIME_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+  flyway:
+    enabled: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${COLLECTION_OIDC_ISSUER}
+          jwk-set-uri: ${COLLECTION_OIDC_JWK_SET_URI}
+          audiences: ${COLLECTION_OIDC_AUDIENCE}
+
+collection:
+  security:
+    starter-enabled: ${COLLECTION_STARTER_ENABLED:false}
+    jwks-certificate-sha256: ${COLLECTION_JWKS_TLS_CERTIFICATE_SHA256:}
+    internal-audience: ${COLLECTION_OIDC_INTERNAL_AUDIENCE:}
+    starter-caller-azp: ${COLLECTION_STARTER_CALLER_AZP:}
+    starter-caller-sub: ${COLLECTION_STARTER_CALLER_SUB:}
+  player:
+    profile-uri: ${COLLECTION_PLAYER_PROFILE_URI:https://player-service:8443/api/v1/players/me/state}
+    onboarding-uri: ${COLLECTION_PLAYER_ONBOARDING_URI:https://player-service:8443/internal/v1/players}
+    token-uri: ${COLLECTION_PLAYER_TOKEN_URI:https://replace-with-identity-provider/token}
+    client-id: ${COLLECTION_PLAYER_CLIENT_ID:replace_with_collection_player_client_id}
+    client-secret: ${COLLECTION_PLAYER_CLIENT_SECRET:}
+    tls:
+      certificate-sha256: ${COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256:}
+      identity-certificate-sha256: ${COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256:}
+  catalogue:
+    max-limit: ${COLLECTION_CATALOGUE_MAX_LIMIT:100}
+
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    certificate: ${COLLECTION_TLS_CERTIFICATE:/run/secrets/collection-tls-cert}
+    certificate-private-key: ${COLLECTION_TLS_PRIVATE_KEY:/run/secrets/collection-tls-key}

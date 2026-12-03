@@ -7,6 +7,7 @@
 .env.*
 !.env.example
 !.env.*.example
+/.local-demo/
 
 # Generated build output and logs
 **/target/

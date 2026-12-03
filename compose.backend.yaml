@@ -1,0 +1,269 @@
+# Opt-in overlay for the service foundations on main.
+x-collection-image: &collection-image
+  image: collection-service:local
+  build:
+    context: ./services/collection-service
+    dockerfile: Dockerfile
+
+x-collection-process: &collection-process
+  <<: *collection-image
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-gateway-image: &gateway-image
+  image: gateway:local
+  build:
+    context: ./gateway
+    dockerfile: Dockerfile
+
+x-gateway-process: &gateway-process
+  <<: *gateway-image
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3.3
+    command: ["start", "--import-realm"]
+    user: "1000:1000"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000
+      - /opt/keycloak/data:rw,noexec,nosuid,size=256m,uid=1000,gid=1000
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:?Set KEYCLOAK_ADMIN_USERNAME in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080/auth}
+    volumes:
+      - type: bind
+        source: ./infrastructure/keycloak/hollow-parley-realm.json
+        target: /opt/keycloak/data/import/hollow-parley-realm.json
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      - backend
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, "/usr/bin/bash", "-c", ":</dev/tcp/127.0.0.1/9000"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+  gateway:
+    <<: *gateway-process
+    restart: unless-stopped
+    networks:
+      - backend
+    ports:
+      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_HOST_PORT:-8443}:8443"
+    environment:
+      GATEWAY_PORT: "8443"
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: /run/tls/server.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /run/tls/server.key
+      GATEWAY_OIDC_ISSUER: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8443/auth}/realms/hollow-parley
+      GATEWAY_OIDC_JWK_SET_URI: http://keycloak:8080/auth/realms/hollow-parley/protocol/openid-connect/certs
+      GATEWAY_OIDC_AUDIENCE: hollow-parley-gateway
+      GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS:-http://localhost:5173}
+      PLAYER_SERVICE_URI: https://player-service:8443
+      COLLECTION_SERVICE_URI: https://collection-service:8443
+      KEYCLOAK_SERVICE_URI: http://keycloak:8080
+      SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_0: /run/tls/player.pem
+      SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_1: /run/tls/collection.pem
+    volumes:
+      - type: bind
+        source: ${GATEWAY_TLS_CERTIFICATE_FILE:?Set the Gateway server certificate file}
+        target: /run/tls/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${GATEWAY_TLS_PRIVATE_KEY_FILE:?Set the Gateway server private key file}
+        target: /run/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAYER_TLS_CERTIFICATE_FILE:?Set the Player server certificate file}
+        target: /run/tls/player.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${COLLECTION_TLS_CERTIFICATE_FILE:?Set the Collection server certificate file}
+        target: /run/tls/collection.pem
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  player-postgres:
+    networks:
+      - player-data
+    restart: unless-stopped
+
+  player-migrator:
+    networks:
+      - player-data
+
+  player-service:
+    restart: unless-stopped
+    networks:
+      - player-data
+      - backend
+    environment:
+      JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/tls/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=${DEV_TRUSTSTORE_PASSWORD:?Set DEV_TRUSTSTORE_PASSWORD}"
+      SERVER_PORT: "8443"
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: /run/tls/server.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /run/tls/server.key
+      PLAYER_ONBOARDING_COLLECTION_CERTIFICATE: /run/tls/collection.pem
+      PLAYER_REWARDS_COLLECTIONCERTIFICATE: /run/tls/collection.pem
+    volumes:
+      - type: bind
+        source: ${PLAYER_TLS_CERTIFICATE_FILE:?Set the Player server certificate file}
+        target: /run/tls/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAYER_TLS_PRIVATE_KEY_FILE:?Set the Player server private key file}
+        target: /run/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${COLLECTION_TLS_CERTIFICATE_FILE:?Set the Collection server certificate file}
+        target: /run/tls/collection.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DEV_TRUSTSTORE_FILE:?Set the local service truststore file}
+        target: /run/tls/truststore.p12
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD-SHELL, "openssl s_client -brief -connect 127.0.0.1:8443 -verify_hostname player-service -CAfile /run/tls/server.pem -verify_return_error </dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+
+  collection-postgres:
+    image: postgres:16.10-alpine3.22@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
+    user: postgres
+    restart: unless-stopped
+    networks:
+      - collection-data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      POSTGRES_DB: ${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME}
+      POSTGRES_USER: ${COLLECTION_DB_ADMIN_USER:?Set COLLECTION_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${COLLECTION_DB_ADMIN_PASSWORD:?Set COLLECTION_DB_ADMIN_PASSWORD}
+      COLLECTION_DB_MIGRATION_USER: ${COLLECTION_DB_MIGRATION_USER:?Set COLLECTION_DB_MIGRATION_USER}
+      COLLECTION_DB_MIGRATION_PASSWORD: ${COLLECTION_DB_MIGRATION_PASSWORD:?Set COLLECTION_DB_MIGRATION_PASSWORD}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER}
+      COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:?Set COLLECTION_DB_RUNTIME_PASSWORD}
+    volumes:
+      - collection-postgres-data:/var/lib/postgresql/data
+      - ./services/collection-service/db/collection-init.sql:/docker-entrypoint-initdb.d/10-collection-roles.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  collection-migrator:
+    <<: *collection-process
+    restart: "no"
+    networks:
+      - collection-data
+    entrypoint:
+      - java
+      - -Dloader.main=it.unipi.monstertamers.collectionservice.CollectionMigrationCommand
+      - -cp
+      - /app/collection-service.jar
+      - org.springframework.boot.loader.launch.PropertiesLauncher
+    environment:
+      COLLECTION_DB_URL: jdbc:postgresql://collection-postgres:5432/${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME}
+      COLLECTION_DB_MIGRATION_USER: ${COLLECTION_DB_MIGRATION_USER:?Set COLLECTION_DB_MIGRATION_USER}
+      COLLECTION_DB_MIGRATION_PASSWORD: ${COLLECTION_DB_MIGRATION_PASSWORD:?Set COLLECTION_DB_MIGRATION_PASSWORD}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER}
+    depends_on:
+      collection-postgres:
+        condition: service_healthy
+
+  collection-service:
+    <<: *collection-process
+    restart: unless-stopped
+    networks:
+      - collection-data
+      - backend
+    environment:
+      JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/tls/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=${DEV_TRUSTSTORE_PASSWORD:?Set DEV_TRUSTSTORE_PASSWORD}"
+      COLLECTION_DB_URL: jdbc:postgresql://collection-postgres:5432/${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER}
+      COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:?Set COLLECTION_DB_RUNTIME_PASSWORD}
+      COLLECTION_OIDC_ISSUER: https://${COLLECTION_OIDC_ISSUER_ADDRESS:?Set issuer host and path without scheme}
+      COLLECTION_OIDC_JWK_SET_URI: https://${COLLECTION_OIDC_JWKS_ADDRESS:?Set JWKS host and path without scheme}
+      COLLECTION_OIDC_AUDIENCE: ${COLLECTION_OIDC_AUDIENCE:?Set COLLECTION_OIDC_AUDIENCE}
+      COLLECTION_JWKS_TLS_CERTIFICATE_SHA256: ${COLLECTION_JWKS_TLS_CERTIFICATE_SHA256:?Set the Collection JWKS leaf SHA-256 pin}
+      COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256: ${COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256:-}
+      COLLECTION_STARTER_ENABLED: "false"
+      COLLECTION_TLS_CERTIFICATE: /run/tls/server.pem
+      COLLECTION_TLS_PRIVATE_KEY: /run/tls/server.key
+    volumes:
+      - type: bind
+        source: ${COLLECTION_TLS_CERTIFICATE_FILE:?Set the Collection server certificate file}
+        target: /run/tls/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${COLLECTION_TLS_PRIVATE_KEY_FILE:?Set the Collection server private key file}
+        target: /run/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DEV_TRUSTSTORE_FILE:?Set the local service truststore file}
+        target: /run/tls/truststore.p12
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      collection-postgres:
+        condition: service_healthy
+      collection-migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD-SHELL, "openssl s_client -brief -connect 127.0.0.1:8443 -verify_hostname collection-service -CAfile /run/tls/server.pem -verify_return_error </dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+
+networks:
+  player-data:
+    internal: true
+  collection-data:
+    internal: true
+  backend:
+
+volumes:
+  collection-postgres-data:

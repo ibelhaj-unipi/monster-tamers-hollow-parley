@@ -1,0 +1,48 @@
+server:
+  port: ${GATEWAY_PORT:8080}
+
+spring:
+  application:
+    name: gateway
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${GATEWAY_OIDC_ISSUER:http://localhost:8080/auth/realms/hollow-parley}
+          jwk-set-uri: ${GATEWAY_OIDC_JWK_SET_URI:http://keycloak:8080/auth/realms/hollow-parley/protocol/openid-connect/certs}
+          audiences: ${GATEWAY_OIDC_AUDIENCE:hollow-parley-gateway}
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: player
+              uri: ${PLAYER_SERVICE_URI:https://player-service:8443}
+              predicates:
+                - Path=/api/v1/players/**
+            - id: collection
+              uri: ${COLLECTION_SERVICE_URI:https://collection-service:8443}
+              predicates:
+                - Path=/api/v1/species,/api/v1/species/**
+            - id: player-collection
+              uri: ${COLLECTION_SERVICE_URI:https://collection-service:8443}
+              predicates:
+                - Path=/api/v1/collection/me
+              filters:
+                - SetPath=/api/v1/collection
+            - id: player-team
+              uri: ${COLLECTION_SERVICE_URI:https://collection-service:8443}
+              predicates:
+                - Path=/api/v1/teams/me
+              filters:
+                - SetPath=/api/v1/team
+            - id: keycloak
+              uri: ${KEYCLOAK_SERVICE_URI:http://keycloak:8080}
+              predicates:
+                - Path=/auth/realms/hollow-parley/**,/auth/resources/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

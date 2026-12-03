@@ -1,0 +1,406 @@
+package it.unipi.monstertamers.collectionservice;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+import it.unipi.monstertamers.collectionservice.persistence.ObtainedSource;
+import it.unipi.monstertamers.collectionservice.persistence.OwnedMonster;
+import it.unipi.monstertamers.collectionservice.persistence.OwnedMonsterRepository;
+import it.unipi.monstertamers.collectionservice.persistence.Species;
+import it.unipi.monstertamers.collectionservice.persistence.SpeciesRepository;
+import it.unipi.monstertamers.collectionservice.persistence.Team;
+import it.unipi.monstertamers.collectionservice.persistence.TeamMember;
+import it.unipi.monstertamers.collectionservice.persistence.TeamMemberRepository;
+import it.unipi.monstertamers.collectionservice.persistence.TeamRepository;
+import it.unipi.monstertamers.collectionservice.collection.OnboardingSource;
+import it.unipi.monstertamers.collectionservice.collection.OnboardingSourceClient;
+import it.unipi.monstertamers.collectionservice.collection.PersonalCollectionService;
+import it.unipi.monstertamers.collectionservice.collection.StarterGrantDtos;
+import it.unipi.monstertamers.collectionservice.collection.StarterGrantService;
+import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptRepository;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+class CollectionRepositoryConstraintTests {
+
+	private static final String POSTGRES_IMAGE =
+			"postgres:16.10-alpine3.22@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297";
+	private static final String MIGRATION_USER = "collection_migrator";
+	private static final String MIGRATION_PASSWORD = "migration-test-password";
+	private static final String RUNTIME_USER = "collection_runtime";
+	private static final String RUNTIME_PASSWORD = "runtime-test-password";
+
+	@Container
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
+			DockerImageName.parse(POSTGRES_IMAGE).asCompatibleSubstituteFor("postgres"))
+			.withDatabaseName("collection_db")
+			.withUsername("collection_bootstrap")
+			.withPassword("bootstrap-test-password")
+			.withInitScript("db/init-collection-roles.sql");
+
+	@Autowired
+	private SpeciesRepository speciesRepository;
+
+	@Autowired
+	private OwnedMonsterRepository ownedMonsterRepository;
+
+	@Autowired
+	private TeamRepository teamRepository;
+
+	@Autowired
+	private TeamMemberRepository teamMemberRepository;
+
+	@Autowired
+	private TransactionTemplate transactions;
+
+	@Autowired
+	private StarterGrantService starterGrantService;
+
+	@Autowired
+	private StarterGrantReceiptRepository starterGrantReceiptRepository;
+
+	@Autowired
+	private PersonalCollectionService personalCollectionService;
+
+	@Autowired
+	private MockMvc mockMvc;
+
+	@MockitoBean
+	private OnboardingSourceClient onboardingSourceClient;
+
+	@DynamicPropertySource
+	static void configureRuntime(DynamicPropertyRegistry registry) {
+		registry.add("COLLECTION_OIDC_ISSUER", () -> "https://identity.example.test/collection-service-test");
+		registry.add("COLLECTION_OIDC_JWK_SET_URI", () -> "https://identity.example.test/jwks");
+		registry.add("COLLECTION_OIDC_AUDIENCE", () -> "collection-service-test");
+		registry.add("collection.security.internal-audience", () -> "service-internal-test");
+		registry.add("collection.security.starter-caller-azp", () -> "player-service-test");
+		registry.add("collection.security.starter-enabled", () -> true);
+		registry.add("collection.security.jwks-certificate-sha256", () -> "a".repeat(64));
+		registry.add("collection.player.tls.certificate-sha256", () -> "b".repeat(64));
+		registry.add("collection.player.tls.identity-certificate-sha256", () -> "c".repeat(64));
+		registry.add("collection.security.starter-caller-sub", () -> "service-account-player-test");
+		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+		registry.add("spring.datasource.username", () -> RUNTIME_USER);
+		registry.add("spring.datasource.password", () -> RUNTIME_PASSWORD);
+		registry.add("spring.flyway.enabled", () -> "true");
+		registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
+		registry.add("spring.flyway.user", () -> MIGRATION_USER);
+		registry.add("spring.flyway.password", () -> MIGRATION_PASSWORD);
+		registry.add("spring.flyway.default-schema", () -> "collection_service");
+		registry.add("spring.flyway.schemas", () -> "collection_service");
+		registry.add("spring.flyway.placeholders.runtime-role", () -> RUNTIME_USER);
+	}
+
+	@Test
+	void missingPlayerOnboardingSourceIsForbiddenThroughProviderAndPersistsNothing() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenThrow(
+				new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,
+						"Player onboarding source does not authorize this grant"));
+		String body = "{\"grantId\":\"50000000-0000-4000-8000-000000000001\",\"rulesVersion\":\"v1.0\","
+				+ "\"starterPolicyDigest\":\"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586\"}";
+
+		mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+					.with(SecurityMockMvcRequestPostProcessors.jwt()
+							.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+									.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+							.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+					.contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isEmpty();
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).isEmpty();
+	}
+
+	@Test
+	void proposalSeedLoadsTenSpeciesWithDistinctTraits() {
+		var species = speciesRepository.findAll();
+
+		assertThat(species).hasSize(10);
+		assertThat(species).extracting(Species::getName).doesNotHaveDuplicates();
+		assertThat(species).extracting(item -> item.getForce() + ":" + item.getCunning() + ":" + item.getEmpathy())
+				.doesNotHaveDuplicates();
+		assertThat(species).allSatisfy(item -> {
+			assertThat(item.getDescription()).isNotBlank();
+			assertThat(item.getImageReference()).startsWith("catalogue/");
+			assertThat(item.getSpeciesVersion()).isEqualTo("v1.0");
+			assertThat(item.getHabitat()).isNotBlank();
+			assertThat(item.getTrait()).isNotBlank();
+			assertThat(item.getRarity()).isNotNull();
+			assertThat(item.getCreatedAt()).isNotNull();
+		});
+	}
+
+	@Test
+	void rejectsDuplicateSpeciesNameAndTraitsOutsideZeroToTen() {
+		assertThatThrownBy(() -> insertSpecies("Mossgrum", 1, 1, 1)).isInstanceOf(SQLException.class);
+		assertThatThrownBy(() -> insertSpecies("ForceHigh", 11, 0, 0)).isInstanceOf(SQLException.class);
+		assertThatThrownBy(() -> insertSpecies("ForceLow", -1, 0, 0)).isInstanceOf(SQLException.class);
+		assertThatThrownBy(() -> insertSpecies("CunningHigh", 0, 11, 0)).isInstanceOf(SQLException.class);
+		assertThatThrownBy(() -> insertSpecies("EmpathyLow", 0, 0, -1)).isInstanceOf(SQLException.class);
+	}
+
+	@Test
+	void rejectsOwnedMonsterWhoseSpeciesDoesNotExist() {
+		assertThatThrownBy(() -> insertOwnedWithUnknownSpecies(UUID.randomUUID(), UUID.randomUUID()))
+				.isInstanceOf(SQLException.class);
+	}
+
+	@Test
+	void acceptsBondBoundsAndRejectsValuesOutsideOneToFive() {
+		saveOwned(new OwnedMonster(UUID.randomUUID(), UUID.randomUUID(), mossgrum(), null, 1,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null));
+		saveOwned(new OwnedMonster(UUID.randomUUID(), UUID.randomUUID(), quillwick(), null, 5,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null));
+		assertThatThrownBy(() -> saveOwned(new OwnedMonster(
+				UUID.randomUUID(), UUID.randomUUID(), mossgrum(), null, 0,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> saveOwned(new OwnedMonster(
+				UUID.randomUUID(), UUID.randomUUID(), mossgrum(), null, -1,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> saveOwned(new OwnedMonster(
+				UUID.randomUUID(), UUID.randomUUID(), mossgrum(), null, 6,
+				OffsetDateTime.now(), ObtainedSource.STARTER, null)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+	}
+
+	@Test
+	void runtimeCanUpdateNicknameButCannotUpdateBond() {
+		OwnedMonster monster = saveOwned(owned(UUID.randomUUID(), mossgrum(), null));
+		transactions.executeWithoutResult(status -> personalCollectionService.changeNickname(
+				monster.getPlayerId(), monster.getId(), "Riverlight"));
+		OwnedMonster updated = ownedMonsterRepository.findById(monster.getId()).orElseThrow();
+		assertThat(updated.getNickname()).isEqualTo("Riverlight");
+		assertThat(updated.getBond()).isEqualTo(1);
+		assertThat(updated.getEntryVersion()).isEqualTo(1);
+		try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME_USER, RUNTIME_PASSWORD);
+				PreparedStatement statement = connection.prepareStatement(
+						"UPDATE collection_service.owned_monster SET bond = 5 WHERE id = ?")) {
+			statement.setObject(1, monster.getId());
+			assertThatThrownBy(statement::executeUpdate).isInstanceOf(SQLException.class);
+		}
+		catch (SQLException exception) {
+			throw new AssertionError(exception);
+		}
+	}
+
+	@Test
+	void rejectsDuplicatePlayerSpeciesOwnershipButAllowsAnotherPlayersUnlock() {
+		UUID playerId = UUID.randomUUID();
+		UUID otherPlayerId = UUID.randomUUID();
+		saveOwned(owned(playerId, mossgrum(), "reward-1"));
+		saveOwned(owned(otherPlayerId, mossgrum(), "different-source"));
+
+		assertThatThrownBy(() -> saveOwned(owned(playerId, mossgrum(), "different-source")))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThat(ownedMonsterRepository.findAll())
+				.filteredOn(monster -> playerId.equals(monster.getPlayerId()) || otherPlayerId.equals(monster.getPlayerId()))
+				.hasSize(2);
+	}
+
+	@Test
+	void starterGrantIsIdempotentUnderConcurrentCalls() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		UUID grantId = UUID.randomUUID();
+		StarterGrantDtos.StarterRequest request = new StarterGrantDtos.StarterRequest(grantId, "v1.0",
+				"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586");
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenReturn(new OnboardingSource(playerId, grantId,
+				"v1.0", request.starterPolicyDigest(), true, true));
+
+		var gate = new CountDownLatch(1);
+		try (var executor = Executors.newFixedThreadPool(2)) {
+			var first = executor.submit(() -> { gate.await(); return starterGrantService.grant(playerId, request); });
+			var second = executor.submit(() -> { gate.await(); return starterGrantService.grant(playerId, request); });
+			gate.countDown();
+			var firstResult = first.get(20, TimeUnit.SECONDS);
+			var secondResult = second.get(20, TimeUnit.SECONDS);
+			assertThat(firstResult.receipt()).isEqualTo(secondResult.receipt());
+			var persistedReceipt = starterGrantReceiptRepository.findByPlayerId(playerId).orElseThrow();
+			assertThat(firstResult.receipt()).isEqualTo(StarterGrantDtos.Receipt.from(persistedReceipt));
+			assertThat(firstResult.receipt().committedAt().getNano() % 1_000).isZero();
+			assertThat(java.util.List.of(firstResult.created(), secondResult.created())).containsExactlyInAnyOrder(true, false);
+		}
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isPresent()
+				.get().extracting(receipt -> receipt.getGrantId()).isEqualTo(grantId);
+	}
+
+	@Test
+	void retryAfterLostAcknowledgementReturnsThePersistedReceiptWithoutPlayer() throws Exception {
+		UUID playerId = UUID.randomUUID();
+		UUID grantId = UUID.randomUUID();
+		String body = "{\"grantId\":\"" + grantId + "\",\"rulesVersion\":\"v1.0\","
+				+ "\"starterPolicyDigest\":\"74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586\"}";
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenReturn(new OnboardingSource(playerId, grantId,
+				"v1.0", "74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586", true, true));
+
+		var firstResponse = mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+				.with(SecurityMockMvcRequestPostProcessors.jwt()
+						.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+								.claim("scope", "collection:starter-grant:write")
+								.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+						.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isCreated()).andReturn();
+		org.mockito.Mockito.when(onboardingSourceClient.read(playerId)).thenThrow(
+				new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE));
+		var replayResponse = mockMvc.perform(put("/internal/v1/players/" + playerId + "/starter-grant").secure(true)
+				.with(SecurityMockMvcRequestPostProcessors.jwt()
+						.jwt(token -> token.subject("service-account-player-test").claim("azp", "player-service-test")
+								.claim("scope", "collection:starter-grant:write")
+								.audience(java.util.List.of("collection-service-test", "service-internal-test")))
+						.authorities(new SimpleGrantedAuthority("SCOPE_collection:starter-grant:write")))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isOk()).andReturn();
+		assertThat(replayResponse.getResponse().getContentAsString())
+				.isEqualTo(firstResponse.getResponse().getContentAsString());
+		var persistedReceipt = starterGrantReceiptRepository.findByPlayerId(playerId).orElseThrow();
+		assertThat(replayResponse.getResponse().getContentAsString())
+				.contains(persistedReceipt.getCommittedAt().toString());
+		assertThat(persistedReceipt.getCommittedAt().getNano() % 1_000).isZero();
+		org.mockito.Mockito.verify(onboardingSourceClient, org.mockito.Mockito.times(1)).read(playerId);
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);
+		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isPresent();
+	}
+
+	@Test
+	void rejectsDuplicateMonsterOrPositionInOneTeamAndMissingForeignKeys() {
+		OwnedMonster first = saveOwned(owned(UUID.randomUUID(), mossgrum(), null));
+		OwnedMonster second = saveOwned(owned(first.getPlayerId(), quillwick(), null));
+		Team team = saveTeam(new Team(UUID.randomUUID(), first.getPlayerId(), "First draft",
+				OffsetDateTime.now(), OffsetDateTime.now()));
+		saveMember(new TeamMember(team, first, 1));
+
+		assertThatThrownBy(() -> insertDuplicateTeamMember(team, first, 2)).isInstanceOf(SQLException.class);
+		assertThatThrownBy(() -> saveMember(new TeamMember(team, second, 1)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> saveMember(new TeamMember(team, second, 4)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+
+		OwnedMonster foreignOwner = saveOwned(owned(UUID.randomUUID(), dunekit(), null));
+		assertThatThrownBy(() -> saveMember(new TeamMember(team, foreignOwner, 2)))
+				.isInstanceOf(DataIntegrityViolationException.class);
+
+		assertThatThrownBy(() -> insertTeamMember(UUID.randomUUID(), second.getId(), team.getPlayerId(), 2))
+				.isInstanceOf(SQLException.class);
+		assertThatThrownBy(() -> insertTeamMember(team.getId(), UUID.randomUUID(), team.getPlayerId(), 2))
+				.isInstanceOf(SQLException.class);
+	}
+
+	private Species mossgrum() {
+		return speciesRepository.findByName("Mossgrum").orElseThrow();
+	}
+
+	private Species quillwick() {
+		return speciesRepository.findByName("Quillwick").orElseThrow();
+	}
+
+	private Species glimmoth() {
+		return speciesRepository.findByName("Glimmoth").orElseThrow();
+	}
+
+	private Species dunekit() {
+		return speciesRepository.findByName("Dunekit").orElseThrow();
+	}
+
+	private OwnedMonster owned(UUID playerId, Species species, String sourceReference) {
+		return new OwnedMonster(UUID.randomUUID(), playerId, species, null, 1,
+				OffsetDateTime.now(), ObtainedSource.REWARD, sourceReference);
+	}
+
+	private OwnedMonster saveOwned(OwnedMonster monster) {
+		return transactions.execute(status -> ownedMonsterRepository.saveAndFlush(monster));
+	}
+
+	private Team saveTeam(Team team) {
+		return transactions.execute(status -> teamRepository.saveAndFlush(team));
+	}
+
+	private TeamMember saveMember(TeamMember member) {
+		return transactions.execute(status -> teamMemberRepository.saveAndFlush(member));
+	}
+
+	private void insertSpecies(String name, int force, int cunning, int empathy) throws SQLException {
+		try (Connection connection = DriverManager.getConnection(
+				POSTGRES.getJdbcUrl(), MIGRATION_USER, MIGRATION_PASSWORD);
+				PreparedStatement statement = connection.prepareStatement("""
+						INSERT INTO collection_service.species
+						    (id, name, description, image_reference, force, cunning, empathy, rarity, habitat, trait)
+						VALUES (?, ?, 'Constraint probe', 'catalogue/probe.svg', ?, ?, ?, 'COMMON', 'MARSH', 'PACK')
+						""")) {
+			statement.setObject(1, UUID.randomUUID());
+			statement.setString(2, name);
+			statement.setInt(3, force);
+			statement.setInt(4, cunning);
+			statement.setInt(5, empathy);
+			statement.executeUpdate();
+		}
+	}
+
+	private void insertOwnedWithUnknownSpecies(UUID playerId, UUID speciesId) throws SQLException {
+		try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME_USER, RUNTIME_PASSWORD);
+				PreparedStatement statement = connection.prepareStatement("""
+						INSERT INTO collection_service.owned_monster (id, player_id, species_id, bond, obtained_source)
+						VALUES (?, ?, ?, 1, 'STARTER')
+						""")) {
+			statement.setObject(1, UUID.randomUUID());
+			statement.setObject(2, playerId);
+			statement.setObject(3, speciesId);
+			statement.executeUpdate();
+		}
+	}
+
+	private void insertDuplicateTeamMember(Team team, OwnedMonster monster, int position) throws SQLException {
+		insertTeamMember(team.getId(), monster.getId(), team.getPlayerId(), position);
+	}
+
+	private void insertTeamMember(UUID teamId, UUID ownedMonsterId, UUID playerId, int position) throws SQLException {
+		try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), RUNTIME_USER, RUNTIME_PASSWORD);
+				PreparedStatement statement = connection.prepareStatement("""
+						INSERT INTO collection_service.team_member (team_id, owned_monster_id, player_id, position)
+						VALUES (?, ?, ?, ?)
+						""")) {
+			statement.setObject(1, teamId);
+			statement.setObject(2, ownedMonsterId);
+			statement.setObject(3, playerId);
+			statement.setInt(4, position);
+			statement.executeUpdate();
+		}
+	}
+
+}
