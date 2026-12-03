@@ -148,19 +148,21 @@ docker inspect "$gateway" | jq -e '.[0] |
   .State.Status == "running" and
   .HostConfig.ReadonlyRootfs and
   (.HostConfig.CapDrop | index("ALL") != null) and
-  (.HostConfig.PortBindings | keys == ["8080/tcp"] and
-    (.["8080/tcp"] | length == 1 and .[0].HostIp == "127.0.0.1"))' >/dev/null
+  (.HostConfig.PortBindings | keys == ["8443/tcp"] and
+    (.["8443/tcp"] | length == 1 and .[0].HostIp == "127.0.0.1"))' >/dev/null
 docker inspect "$keycloak" | jq -e '.[0] |
   .State.Health.Status == "healthy" and
   .HostConfig.ReadonlyRootfs and
   (.HostConfig.CapDrop | index("ALL") != null) and
   (.HostConfig.PortBindings | length == 0)' >/dev/null
-gateway_address=$("${compose[@]}" port gateway 8080)
+gateway_address=$("${compose[@]}" port gateway 8443)
 gateway_port=${gateway_address##*:}
-gateway_url="http://127.0.0.1:$gateway_port"
+gateway_url="https://localhost:$gateway_port"
+gateway_curl=(curl --silent --show-error --noproxy '*' --max-time 5
+  --cacert "$fixture/gateway.pem" --resolve "localhost:$gateway_port:127.0.0.1")
 gateway_jwks_status=000
 for attempt in {1..60}; do
-  gateway_jwks_status=$(curl --silent --show-error --noproxy '*' --max-time 5 \
+  gateway_jwks_status=$("${gateway_curl[@]}" \
     -o "$fixture/gateway-jwks.json" -w '%{http_code}' \
     "$gateway_url/auth/realms/hollow-parley/protocol/openid-connect/certs" || true)
   [[ "$gateway_jwks_status" == 200 ]] && break
@@ -168,16 +170,16 @@ for attempt in {1..60}; do
 done
 test "$gateway_jwks_status" = 200
 jq -e '.keys | length > 0' "$fixture/gateway-jwks.json" >/dev/null
-gateway_auth_status=$(curl --silent --show-error --noproxy '*' --max-time 5 \
+gateway_auth_status=$("${gateway_curl[@]}" \
   -o /dev/null -w '%{http_code}' "$gateway_url/api/v1/players/me/state")
 test "$gateway_auth_status" = 401
-gateway_cors_status=$(curl --silent --show-error --noproxy '*' --max-time 5 \
+gateway_cors_status=$("${gateway_curl[@]}" \
   -D "$fixture/gateway-cors.headers" -o /dev/null -w '%{http_code}' -X OPTIONS \
-  -H 'Origin: http://localhost:5173' \
+  -H 'Origin: http://localhost:5174' \
   -H 'Access-Control-Request-Method: GET' \
   "$gateway_url/api/v1/players/me/state")
 test "$gateway_cors_status" = 200
-grep -iq '^access-control-allow-origin: http://localhost:5173' "$fixture/gateway-cors.headers"
+grep -iq '^access-control-allow-origin: http://localhost:5174' "$fixture/gateway-cors.headers"
 echo "Gateway and Keycloak verified: loopback-only hardened containers, imported realm JWKS, unauthenticated API rejection, and allowed CORS preflight."
 
 probe() {

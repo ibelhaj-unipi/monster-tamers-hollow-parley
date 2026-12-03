@@ -38,6 +38,7 @@ services:
     image: quay.io/keycloak/keycloak:26.3.3
     command: ["start", "--import-realm"]
     user: "1000:1000"
+    read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000
       - /opt/keycloak/data:rw,noexec,nosuid,size=256m,uid=1000,gid=1000
