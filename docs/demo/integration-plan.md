@@ -36,3 +36,31 @@ Before promoting a demo build, require a successful dependency scan in addition 
 | 4 | Wire Encounter snapshots and Standing delivery | Unlocks the final playable loop. | Wait for Kumar and Younes to agree on contracts, identity and versions. Highest coupling and security risk. |
 
 **First coding task:** Extend [the existing Compose smoke](../../tests/component/backend-compose-smoke.sh) with a disposable signed-JWKS fixture on the backend network. Reuse the existing Player test signing approach, scope any test issuer/certificate wiring to the test project, and use the existing loopback HTTPS probe. With starter traffic disabled, send an owner JWT to provision the profile, choose and replay one Charter, reject a conflicting Charter and reject an unauthenticated request. Restart Player and verify the same player UUID and Charter persisted. Keep the existing database, non-root, HTTPS and Trivy checks. This is an authenticated service smoke. Real browser login stays in the later Keycloak/Gateway acceptance lane.
+
+## Opt-in browser starter demo
+
+Start the local Gateway, Keycloak and Vue stack using the README. With Python 3
+available, run the following from the repository root in the generated local demo.
+
+```sh
+python3 scripts/configure-local-starters.py
+docker compose -p hollow-parley-demo \
+  --env-file .local-demo/demo.env --env-file .local-demo/demo.backend.env \
+  --env-file .local-demo/starter.env \
+  -f compose.yaml -f compose.backend.yaml -f compose.starter.yaml -f compose.starter-demo.yaml \
+  up -d --no-deps --wait player-service collection-service
+docker compose -p hollow-parley-demo \
+  --env-file .local-demo/demo.env --env-file .local-demo/demo.backend.env \
+  -f compose.yaml -f compose.backend.yaml restart gateway
+```
+
+The helper sets up two scoped service accounts in the local Keycloak realm and
+writes a short-lived Player token and Compose settings under the ignored
+`.local-demo/` directory. Run it again to refresh the token in place. The
+Gateway restart clears connections to the recreated containers and preserves the
+Keycloak session. Default Compose still leaves starter grants disabled.
+
+In Vue, sign up, choose a Charter, request starters, and wait for onboarding
+to finish. Check all three Bond 1 starters in Collection. Add them in an
+explicit order and save the team. Navigate away and back to verify that the
+saved order and server validity are shown.

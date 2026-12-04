@@ -9,7 +9,7 @@ import { useServices } from '@/services'
 
 const { auth, collection, player } = useServices()
 const species = shallowRef<Species[]>([])
-const owned = shallowRef<CollectionEntry[]>([])
+const owned = shallowRef<Pick<CollectionEntry, 'speciesId' | 'bond'>[]>([])
 const team = shallowRef<Team | null>(null)
 const orderedSpeciesIds = ref<string[]>([])
 const selectedSpeciesId = ref('')

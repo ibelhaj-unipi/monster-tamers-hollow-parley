@@ -9,7 +9,7 @@ import { useServices } from '@/services'
 
 const { auth, collection } = useServices()
 const species = shallowRef<Species[]>([])
-const owned = shallowRef<CollectionEntry[]>([])
+const owned = shallowRef<Pick<CollectionEntry, 'speciesId' | 'bond'>[]>([])
 const loading = ref(false)
 const loaded = ref(false)
 const error = shallowRef<ApiError | null>(null)
@@ -36,7 +36,7 @@ async function load(): Promise<void> {
   }
 }
 
-function speciesName(entry: CollectionEntry): string {
+function speciesName(entry: Pick<CollectionEntry, 'speciesId' | 'bond'>): string {
   return speciesById.value.get(entry.speciesId)?.name ?? entry.speciesId
 }
 </script>
