@@ -73,14 +73,7 @@ class PlayerRewardPersistenceTests {
         assertThatThrownBy(() -> snapshots.freeze(request, key))
                 .isInstanceOfSatisfying(OnboardingException.class, error -> assertThat(error.status()).isEqualTo(422));
 
-        states.selectCharter(player, Charter.DROVER);
-        onboarding.start(player, "starter-snapshot-test", Onboarding.RULES);
-        UUID grant = onboarding.source(player).grantId();
-        var intent = new Onboarding.Intent(player, grant, Onboarding.RULES, Onboarding.POLICY);
-        onboarding.complete(intent, new Onboarding.Receipt(UUID.randomUUID(), player, grant, Onboarding.RULES,
-                Onboarding.POLICY, List.of(new Onboarding.Starter("Mossgrum", 1),
-                new Onboarding.Starter("Quillwick", 1), new Onboarding.Starter("Glimmoth", 1)),
-                UUID.randomUUID().toString(), java.time.Instant.now()));
+        completeOnboarding(player);
 
         var lockedTier = new PlayerSnapshots.Request(UUID.randomUUID(), player, 2, Onboarding.RULES);
         assertThatThrownBy(() -> snapshots.freeze(lockedTier, "locked-tier"))
@@ -101,6 +94,44 @@ class PlayerRewardPersistenceTests {
                 "after-standing");
         assertThat(fresh.snapshot().standing()).isEqualTo("10");
         assertThat(fresh.snapshot().playerAppliedResultSeq()).isEqualTo("1");
+    }
+
+    @Test void concurrentSnapshotRetriesCreateExactlyOneSnapshot() throws Exception {
+        UUID player = player();
+        completeOnboarding(player);
+        UUID encounter = UUID.randomUUID();
+        var request = new PlayerSnapshots.Request(encounter, player, 1, Onboarding.RULES);
+        var ready = new CountDownLatch(1);
+        try (var threads = Executors.newFixedThreadPool(4)) {
+            var results = new ArrayList<Future<PlayerSnapshots.Result>>();
+            for (int i = 0; i < 4; i++) {
+                results.add(threads.submit(() -> {
+                    ready.await();
+                    return snapshots.freeze(request, "player-snapshot:" + encounter);
+                }));
+            }
+            ready.countDown();
+            var replies = new ArrayList<PlayerSnapshots.Result>();
+            for (var result : results) {
+                replies.add(result.get(15, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            assertThat(replies).filteredOn(PlayerSnapshots.Result::created).hasSize(1);
+            assertThat(replies).extracting(PlayerSnapshots.Result::snapshot).containsOnly(replies.getFirst().snapshot());
+        }
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM player_service.encounter_snapshots WHERE encounter_id = ?",
+                Integer.class, encounter)).isEqualTo(1);
+    }
+
+    private void completeOnboarding(UUID player) {
+        states.selectCharter(player, Charter.DROVER);
+        onboarding.start(player, "starter-snapshot-test", Onboarding.RULES);
+        UUID grant = onboarding.source(player).grantId();
+        var intent = new Onboarding.Intent(player, grant, Onboarding.RULES, Onboarding.POLICY);
+        onboarding.complete(intent, new Onboarding.Receipt(UUID.randomUUID(), player, grant, Onboarding.RULES,
+                Onboarding.POLICY, List.of(new Onboarding.Starter("Mossgrum", 1),
+                new Onboarding.Starter("Quillwick", 1), new Onboarding.Starter("Glimmoth", 1)),
+                UUID.randomUUID().toString(), java.time.Instant.now()));
     }
 
     @Test void everyOutcomeTierAndBonusUsesApprovedFormula() {
