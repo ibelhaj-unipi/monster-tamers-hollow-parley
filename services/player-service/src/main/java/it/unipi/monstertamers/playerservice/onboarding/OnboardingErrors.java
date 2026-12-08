@@ -8,7 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes=OnboardingController.class)
+@RestControllerAdvice(assignableTypes={OnboardingController.class, PlayerSnapshotController.class})
 public class OnboardingErrors {
     public record Error(String code,String message,boolean retryable,String correlationId) { }
     public static String correlation(HttpServletRequest request,HttpServletResponse response) {

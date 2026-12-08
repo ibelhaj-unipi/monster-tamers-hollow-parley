@@ -18,6 +18,18 @@ public class RewardAuthorization {
     }
 
     public boolean internal(Authentication authentication, HttpServletRequest request) {
+        String scope = request.getMethod().equals("GET") ? "player:standing:read" : "player:standing:write";
+        return internal(authentication, request, scope);
+    }
+
+    public boolean snapshot(Authentication authentication, HttpServletRequest request) {
+        return "POST".equals(request.getMethod()) && !blank(publicAudience)
+                && authentication instanceof JwtAuthenticationToken token
+                && token.getToken().getAudience().contains(publicAudience)
+                && internal(authentication, request, "player:snapshot:write");
+    }
+
+    private boolean internal(Authentication authentication, HttpServletRequest request, String requiredScope) {
         if (!request.isSecure() || !(authentication instanceof JwtAuthenticationToken token)
                 || blank(settings.internalAudience()) || settings.internalAudience().equals(publicAudience)
                 || blank(settings.encounterClientId()) || blank(settings.encounterSubject())) {
@@ -26,7 +38,6 @@ public class RewardAuthorization {
         var jwt = token.getToken();
         Object scopeClaim = jwt.getClaim("scope");
         String scope = scopeClaim instanceof String text ? text : null;
-        String requiredScope = request.getMethod().equals("GET") ? "player:standing:read" : "player:standing:write";
         return jwt.getAudience().contains(settings.internalAudience())
                 && settings.encounterClientId().equals(jwt.getClaim("azp"))
                 && settings.encounterSubject().equals(jwt.getSubject())
