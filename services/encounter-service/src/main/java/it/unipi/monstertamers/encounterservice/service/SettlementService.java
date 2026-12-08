@@ -27,6 +27,9 @@ import tools.jackson.core.JacksonException;
  * receipt, PUT the standing command that cites the receipt digest to Player, persist that receipt and mark RECONCILED.
  * Outages leave the intent PENDING; contradictory or conflicting answers go to REQUIRES_REVIEW instead of blind retry.
  * Settlement never alters the gameplay result or the already-released gameplay gate.
+ * <p>
+ * Workers claim intents with a lease_id. Receipt, defer and review updates are fenced by that claim so an expired
+ * worker cannot mutate a row after another worker has reclaimed it.
  */
 @Service
 public class SettlementService {
@@ -51,12 +54,19 @@ public class SettlementService {
 		this.transactions = transactions;
 	}
 
-	/** Processes due intents (lowest unreconciled resultSeq per player first). */
+	/**
+	 * Processes due intents one claim at a time so each row gets a fresh lease for its own work instead of sharing one
+	 * batch-wide lease window.
+	 */
 	public int processDue(int limit) {
-		List<SettlementIntent> due = intents.claimDue(limit, LEASE_SECONDS);
 		int reconciled = 0;
-		for (SettlementIntent intent : due) {
-			if (process(intent) == Result.RECONCILED) {
+		int remaining = Math.max(limit, 0);
+		while (remaining-- > 0) {
+			List<SettlementIntent> due = intents.claimDue(1, LEASE_SECONDS);
+			if (due.isEmpty()) {
+				break;
+			}
+			if (process(due.getFirst()) == Result.RECONCILED) {
 				reconciled++;
 			}
 		}
@@ -65,10 +75,22 @@ public class SettlementService {
 
 	/** Attempts one intent immediately (used by the worker and by tests); safe to call repeatedly. */
 	public Result processOne(UUID encounterId) {
-		return intents.find(encounterId).map(this::process).orElse(Result.PENDING);
+		return intents.claim(encounterId, LEASE_SECONDS).map(this::process).orElseGet(() -> intents.find(encounterId)
+				.map(intent -> {
+					if (SettlementIntent.RECONCILED.equals(intent.status())) {
+						return Result.RECONCILED;
+					}
+					if (!SettlementIntent.PENDING.equals(intent.status())) {
+						return Result.REQUIRES_REVIEW;
+					}
+					return Result.PENDING;
+				}).orElse(Result.PENDING));
 	}
 
 	private Result process(SettlementIntent intent) {
+		if (intent.leaseId() == null) {
+			return Result.PENDING;
+		}
 		if (SettlementIntent.RECONCILED.equals(intent.status())) {
 			return Result.RECONCILED;
 		}
@@ -83,11 +105,18 @@ public class SettlementService {
 			reconcile(current);
 			return Result.RECONCILED;
 		}
+		catch (StaleClaimException error) {
+			LOGGER.info("Settlement claim for encounter {} is no longer active", intent.encounterId());
+			return Result.PENDING;
+		}
 		catch (RemoteCallException error) {
 			return failed(intent, error);
 		}
 		catch (ReviewRequiredException error) {
-			intents.requireReview(intent.encounterId(), error.code);
+			if (!intents.requireReview(intent.encounterId(), intent.leaseId(), error.code)) {
+				LOGGER.info("Settlement claim for encounter {} lost before review marking", intent.encounterId());
+				return Result.PENDING;
+			}
 			LOGGER.warn("Settlement for encounter {} requires review: {}", intent.encounterId(), error.code);
 			return Result.REQUIRES_REVIEW;
 		}
@@ -116,9 +145,17 @@ public class SettlementService {
 		StandingCommand standingCommand = new StandingCommand(command.playerId(), command.encounterId(),
 				command.resultSeq(), command.resultDigest(), command.rulesVersion(), command.policyDigest(),
 				command.outcome(), command.tier(), command.speciesId(), receipt.receiptId(), digest);
-		transactions.executeWithoutResult(status -> intents.saveCollectionReceipt(intent.encounterId(),
-				Json.write(Json.tree(receipt)), digest, Json.write(Json.tree(standingCommand))));
-		return intents.find(intent.encounterId()).orElseThrow();
+		boolean saved = Boolean.TRUE.equals(transactions.execute(status -> intents.saveCollectionReceipt(
+				intent.encounterId(), intent.leaseId(), Json.write(Json.tree(receipt)), digest,
+				Json.write(Json.tree(standingCommand)))));
+		if (!saved) {
+			throw new StaleClaimException();
+		}
+		SettlementIntent savedIntent = intents.find(intent.encounterId()).orElseThrow();
+		if (savedIntent.leaseId() == null || !savedIntent.leaseId().equals(intent.leaseId())) {
+			throw new StaleClaimException();
+		}
+		return savedIntent;
 	}
 
 	/** E2/E3: PUT the standing command, persist Player's receipt and mark RECONCILED. */
@@ -136,8 +173,11 @@ public class SettlementService {
 				|| !command.collectionReceiptDigest().equals(receipt.collectionReceiptDigest())) {
 			throw new ReviewRequiredException("RECEIPT_MISMATCH");
 		}
-		transactions.executeWithoutResult(status -> intents.saveStandingReceiptAndReconcile(intent.encounterId(),
-				Json.write(Json.tree(receipt))));
+		boolean saved = Boolean.TRUE.equals(transactions.execute(status -> intents
+				.saveStandingReceiptAndReconcile(intent.encounterId(), intent.leaseId(), Json.write(Json.tree(receipt)))));
+		if (!saved) {
+			throw new StaleClaimException();
+		}
 	}
 
 	private static boolean bound(CaptureCommand command, CollectionReceipt receipt) {
@@ -156,11 +196,16 @@ public class SettlementService {
 		boolean definitive = error.status() == 400 || error.status() == 422
 				|| (error.status() == 409 && !error.retryable());
 		if (definitive) {
-			intents.requireReview(intent.encounterId(), error.code());
+			if (!intents.requireReview(intent.encounterId(), intent.leaseId(), error.code())) {
+				LOGGER.info("Settlement claim for encounter {} lost before review marking", intent.encounterId());
+				return Result.PENDING;
+			}
 			LOGGER.warn("Settlement for encounter {} requires review: {}", intent.encounterId(), error.code());
 			return Result.REQUIRES_REVIEW;
 		}
-		intents.defer(intent.encounterId(), error.code());
+		if (!intents.defer(intent.encounterId(), intent.leaseId(), error.code())) {
+			LOGGER.info("Settlement claim for encounter {} lost before deferral", intent.encounterId());
+		}
 		return Result.PENDING;
 	}
 
@@ -173,6 +218,12 @@ public class SettlementService {
 			super(code);
 			this.code = code;
 		}
+
+	}
+
+	private static final class StaleClaimException extends RuntimeException {
+
+		private static final long serialVersionUID = 1L;
 
 	}
 

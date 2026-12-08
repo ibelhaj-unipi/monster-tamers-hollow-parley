@@ -49,6 +49,8 @@ import it.unipi.monstertamers.encounterservice.client.TeamSnapshot;
 import it.unipi.monstertamers.encounterservice.client.TeamSnapshotPort;
 import it.unipi.monstertamers.encounterservice.persistence.Operation;
 import it.unipi.monstertamers.encounterservice.persistence.OperationRepository;
+import it.unipi.monstertamers.encounterservice.persistence.SettlementIntent;
+import it.unipi.monstertamers.encounterservice.persistence.SettlementRepository;
 import it.unipi.monstertamers.encounterservice.persistence.Sighting;
 import it.unipi.monstertamers.encounterservice.persistence.SightingRepository;
 import it.unipi.monstertamers.encounterservice.rules.Charter;
@@ -135,6 +137,8 @@ class EncounterPersistenceIntegrationTests {
 	EncounterService encounterService;
 	@Autowired
 	SettlementService settlementService;
+	@Autowired
+	SettlementRepository settlementRepository;
 	@Autowired
 	HistoryService historyService;
 	@Autowired
@@ -583,6 +587,52 @@ class EncounterPersistenceIntegrationTests {
 				String.class, one.encounterId())).isEqualTo("REQUIRES_REVIEW");
 		assertThat(encounterService.operation(player, one.operationId()).status()).isEqualTo("REQUIRES_REVIEW");
 		verify(standingPort, never()).put(any());
+	}
+
+	@Test
+	void expiredSettlementWorkerCannotMutateAnIntentAfterAnotherWorkerReclaimsIt() {
+		PlayerContext player = player(1);
+		Sighting sighting = openSighting(player, SpeciesCatalog.DUNEKIT, 1, new Stats(0, 0, 0));
+		stubSnapshots(player, 1, SpeciesCatalog.MOSSGRUM, SpeciesCatalog.QUILLWICK, SpeciesCatalog.GLIMMOTH);
+		UUID encounterId = encounterService.admit(player, "lease-race", admitRequest(sighting)).encounterId();
+
+		SettlementIntent stale = settlementRepository.claim(encounterId, 60).orElseThrow();
+		assertThat(stale.leaseId()).isNotNull();
+		jdbc.update("UPDATE encounter_service.settlement_intents SET lease_until = clock_timestamp() - interval '1 second' "
+				+ "WHERE encounter_id = ?", encounterId);
+
+		SettlementIntent active = settlementRepository.claim(encounterId, 60).orElseThrow();
+		assertThat(active.leaseId()).isNotNull().isNotEqualTo(stale.leaseId());
+
+		JsonNodeCommand command = captureOf(encounterId);
+		CollectionReceipt receipt = receiptFor(command);
+		String digest = ReceiptDigests.collectionReceipt(receipt);
+		StandingCommand standingCommand = new StandingCommand(command.playerId, command.encounterId, command.resultSeq,
+				command.resultDigest, "v1.0", command.policyDigest, command.outcome, command.tier, command.speciesId,
+				receipt.receiptId(), digest);
+
+		assertThat(settlementRepository.saveCollectionReceipt(encounterId, stale.leaseId(),
+				Json.write(Json.tree(receipt)), digest, Json.write(Json.tree(standingCommand)))).isFalse();
+		assertThat(settlementRepository.defer(encounterId, stale.leaseId(), "STALE")).isFalse();
+		assertThat(settlementRepository.requireReview(encounterId, stale.leaseId(), "STALE")).isFalse();
+		assertThat(jdbc.queryForObject("SELECT lease_id FROM encounter_service.settlement_intents WHERE encounter_id = ?",
+				UUID.class, encounterId)).isEqualTo(active.leaseId());
+		assertThat(jdbc.queryForObject(
+				"SELECT collection_receipt IS NULL AND status = 'PENDING' FROM encounter_service.settlement_intents "
+						+ "WHERE encounter_id = ?",
+				Boolean.class, encounterId)).isTrue();
+
+		assertThat(settlementRepository.saveCollectionReceipt(encounterId, active.leaseId(),
+				Json.write(Json.tree(receipt)), digest, Json.write(Json.tree(standingCommand)))).isTrue();
+		StandingReceipt standing = new StandingReceipt(UUID.randomUUID(), command.playerId, encounterId, command.resultSeq,
+				command.resultDigest, receipt.receiptId(), digest, receipt.bonusEntitlement().entitlementId(), "10", "0",
+				"10", "0", "10", 1, UUID.randomUUID(), "2026-12-08T00:00:01Z");
+		assertThat(settlementRepository.saveStandingReceiptAndReconcile(encounterId, stale.leaseId(),
+				Json.write(Json.tree(standing)))).isFalse();
+		assertThat(settlementRepository.saveStandingReceiptAndReconcile(encounterId, active.leaseId(),
+				Json.write(Json.tree(standing)))).isTrue();
+		assertThat(jdbc.queryForObject("SELECT status FROM encounter_service.settlement_intents WHERE encounter_id = ?",
+				String.class, encounterId)).isEqualTo(SettlementIntent.RECONCILED);
 	}
 
 	@Test

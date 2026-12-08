@@ -10,7 +10,7 @@ import it.unipi.monstertamers.encounterservice.EncounterProperties;
 
 /** Background retry loop for settlement intents and stale admissions. */
 @Component
-@ConditionalOnProperty(name = "encounter.settlement.worker-enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "encounter.settlement.worker-enabled", havingValue = "true", matchIfMissing = false)
 public class SettlementWorker {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(SettlementWorker.class);

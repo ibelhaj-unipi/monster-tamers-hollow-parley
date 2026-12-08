@@ -108,7 +108,9 @@ CREATE TABLE encounter_service.settlement_intents (
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     lease_until TIMESTAMPTZ,
+    lease_id UUID,
     last_error_code TEXT CHECK (last_error_code IS NULL OR length(last_error_code) <= 64),
+    CONSTRAINT settlement_intents_lease_pair CHECK ((lease_until IS NULL) = (lease_id IS NULL)),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT settlement_intents_player_seq_unique UNIQUE (player_id, result_seq),
@@ -374,5 +376,5 @@ GRANT SELECT ON encounter_service.player_result_counters TO ${runtime-role};
 GRANT SELECT ON encounter_service.encounters TO ${runtime-role};
 GRANT SELECT ON encounter_service.settlement_intents TO ${runtime-role};
 GRANT UPDATE (collection_receipt, collection_receipt_digest, standing_command, standing_receipt, status,
-    attempts, next_attempt_at, lease_until, last_error_code, updated_at)
+    attempts, next_attempt_at, lease_until, lease_id, last_error_code, updated_at)
     ON encounter_service.settlement_intents TO ${runtime-role};

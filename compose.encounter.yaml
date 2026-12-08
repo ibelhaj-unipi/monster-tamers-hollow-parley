@@ -91,6 +91,8 @@ services:
       ENCOUNTER_PLAYER_ORIGIN: https://player-service:8443
       ENCOUNTER_PLAYER_CERTIFICATE: /run/tls/player.pem
       ENCOUNTER_PLAYER_TOKEN_FILE: /run/encounter-auth/player-token
+      # Keep live settlement off until Collection capture and player-bound tokens are agreed and verified.
+      ENCOUNTER_SETTLEMENT_WORKER_ENABLED: "false"
     volumes:
       - type: bind
         source: ${ENCOUNTER_TLS_CERTIFICATE_FILE:?Set the Encounter server certificate file}
