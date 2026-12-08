@@ -41,13 +41,16 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import it.unipi.monstertamers.playerservice.onboarding.PlayerSnapshotController;
+import it.unipi.monstertamers.playerservice.onboarding.PlayerSnapshots;
+import it.unipi.monstertamers.playerservice.player.domain.Charter;
 import it.unipi.monstertamers.playerservice.player.api.PlayerProfileController;
 import it.unipi.monstertamers.playerservice.player.application.PlayerProfileService;
 import it.unipi.monstertamers.playerservice.player.domain.Player;
 import it.unipi.monstertamers.playerservice.player.persistence.PlayerRepository;
 import it.unipi.monstertamers.playerservice.security.SecurityConfiguration;
 
-@WebMvcTest({PlayerProfileController.class, it.unipi.monstertamers.playerservice.player.api.PlayerStateController.class})
+@WebMvcTest({PlayerProfileController.class, it.unipi.monstertamers.playerservice.player.api.PlayerStateController.class, PlayerSnapshotController.class})
 @ImportAutoConfiguration(ServletWebSecurityAutoConfiguration.class)
 @Import({PlayerProfileService.class, SecurityConfiguration.class})
 class PlayerProfileControllerTests {
@@ -72,12 +75,59 @@ class PlayerProfileControllerTests {
 	@MockitoBean
 	private PlayerRepository playerRepository;
 
+	@MockitoBean
+	private PlayerSnapshots snapshots;
+
 	@DynamicPropertySource
 	static void configureOidc(DynamicPropertyRegistry registry) {
 		registry.add("PLAYER_OIDC_ISSUER", () -> ISSUER);
 		registry.add("PLAYER_OIDC_AUDIENCE", () -> AUDIENCE);
 		registry.add("PLAYER_OIDC_JWK_SET_URI", PlayerProfileControllerTests::startJwkServer);
+        registry.add("player.rewards.internal-audience", () -> "player-internal");
+        registry.add("player.rewards.encounter-client-id", () -> "encounter-service");
+        registry.add("player.rewards.encounter-subject", () -> "encounter-account");
 	}
+
+    @Test
+    void signedEncounterTokenCanFreezeAndReplayOnlyItsBoundPlayer() throws Exception {
+        UUID encounter = UUID.randomUUID();
+        var request = new PlayerSnapshots.Request(encounter, PLAYER_ID, 1, "v1.0");
+        var snapshot = new PlayerSnapshots.Snapshot(UUID.randomUUID(), encounter, PLAYER_ID, 1, Charter.DROVER,
+                "1", "0", 1, UUID.randomUUID().toString(), "0", "v1.0");
+        String key = "player-snapshot:" + encounter;
+        when(snapshots.freeze(request, key)).thenReturn(
+                new PlayerSnapshots.Result(snapshot, true), new PlayerSnapshots.Result(snapshot, false));
+        String body = """
+                {"encounterId":"%s","playerId":"%s","tier":1,"rulesVersion":"v1.0"}
+                """.formatted(encounter, PLAYER_ID);
+        var endpoint = "/internal/v1/player-snapshots";
+        var token = snapshotToken(PLAYER_ID, "player:snapshot:write");
+        for (String invalid : java.util.List.of(snapshotToken(UUID.randomUUID(), "player:snapshot:write"),
+                snapshotToken(PLAYER_ID, "player:standing:write"))) {
+            mockMvc.perform(post(endpoint).secure(true).header("Authorization", invalid).header("Idempotency-Key", key)
+                    .contentType("application/json").content(body)).andExpect(status().isForbidden());
+        }
+        var first = mockMvc.perform(post(endpoint).secure(true).header("Authorization", token)
+                .header("Idempotency-Key", key).contentType("application/json").content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.snapshotId").value(snapshot.snapshotId().toString()))
+                .andReturn();
+        var retry = mockMvc.perform(post(endpoint).secure(true).header("Authorization", token)
+                .header("Idempotency-Key", key).contentType("application/json").content(body))
+                .andExpect(status().isOk()).andReturn();
+        org.assertj.core.api.Assertions.assertThat(retry.getResponse().getContentAsString())
+                .isEqualTo(first.getResponse().getContentAsString());
+    }
+
+    private static String snapshotToken(UUID player, String scope) throws JOSEException {
+        var now = Instant.now();
+        var claims = new JWTClaimsSet.Builder().issuer(ISSUER).subject("encounter-account")
+                .audience(java.util.List.of(AUDIENCE, "player-internal")).issueTime(Date.from(now))
+                .expirationTime(Date.from(now.plusSeconds(300))).claim("azp", "encounter-service")
+                .claim("player_id", player.toString()).claim("scope", scope).build();
+        var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("test-key").build(), claims);
+        jwt.sign(new RSASSASigner((RSAPrivateKey) TRUSTED_KEY.getPrivate()));
+        return "Bearer " + jwt.serialize();
+    }
 
 	@BeforeEach
 	void configureRepository() {
