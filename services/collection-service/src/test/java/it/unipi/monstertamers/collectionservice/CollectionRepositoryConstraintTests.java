@@ -290,8 +290,10 @@ class CollectionRepositoryConstraintTests {
 		assertThat(replayResponse.getResponse().getContentAsString())
 				.isEqualTo(firstResponse.getResponse().getContentAsString());
 		var persistedReceipt = starterGrantReceiptRepository.findByPlayerId(playerId).orElseThrow();
-		assertThat(replayResponse.getResponse().getContentAsString())
-				.contains(persistedReceipt.getCommittedAt().toString());
+		String replayTimestamp = com.jayway.jsonpath.JsonPath.read(replayResponse.getResponse().getContentAsString(),
+				"$.committedAt");
+		assertThat(OffsetDateTime.parse(replayTimestamp).toInstant())
+				.isEqualTo(persistedReceipt.getCommittedAt().toInstant());
 		assertThat(persistedReceipt.getCommittedAt().getNano() % 1_000).isZero();
 		org.mockito.Mockito.verify(onboardingSourceClient, org.mockito.Mockito.times(1)).read(playerId);
 		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);
