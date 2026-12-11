@@ -12,6 +12,11 @@ case "$SMOKE_SERVICE" in
     endpoint=/api/v1/health
     expected_status=200
     ;;
+  encounter-service)
+    service_prefix=ENCOUNTER
+    endpoint=/api/v1/sightings/me
+    expected_status=401
+    ;;
   *)
     echo "Unsupported runtime smoke target: $SMOKE_SERVICE" >&2
     exit 1
