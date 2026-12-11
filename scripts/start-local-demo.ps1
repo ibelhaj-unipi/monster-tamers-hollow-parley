@@ -174,4 +174,4 @@ Write-Host "Gateway certificate SHA-256: $gatewayFingerprint"
 Write-Host 'Trust this local certificate in your browser before signing in. Do not bypass the browser TLS warning.'
 Write-Host 'Frontend settings were written to frontend/.env.local.'
 Write-Host 'Then run: cd frontend; npm ci; npm run dev -- --port 5174'
-Write-Host 'Starter grants remain disabled in the default backend overlay until the approved service-token setup is added.'
+Write-Host 'Starter grants remain disabled by default. For the disposable opt-in browser rehearsal, follow docs/demo/browser-demo.md after PR #48 is included.'

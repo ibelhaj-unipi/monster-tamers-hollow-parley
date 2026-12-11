@@ -35,6 +35,8 @@ npm run dev -- --port 5174
 
 Open `http://localhost:5174`. Sign-up and sign-in redirect to Keycloak through `https://localhost:8444/auth`. Player provisioning, Charter selection, catalogue/collection reads and saving a team route through the HTTPS Gateway. The local Collection starter-grant client remains disabled by default, so a new account can show onboarding as pending and its collection will be empty until the approved service-token setup is enabled.
 
+For the disposable opt-in starter-to-team rehearsal, follow [the browser demo runbook](docs/demo/browser-demo.md) after PR #48 is merged. It creates local service-account credentials under `.local-demo/` and enables starter traffic only through the explicit demo overlays; the default stack remains disabled.
+
 Stop the backend without deleting its databases:
 
 ```sh
