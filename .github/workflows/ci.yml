@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [player-service, collection-service, gate-fixture]
+        target: [player-service, collection-service, encounter-service, gate-fixture]
     env:
       IMAGE_REF: monster-tamers/${{ matrix.target }}:${{ github.sha }}
     steps:
