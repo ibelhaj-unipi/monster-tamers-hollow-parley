@@ -158,6 +158,12 @@ class PlayerOnboardingPersistenceTests {
                 .placeholders(Map.of("runtime-role","player_runtime")).load();
         OnboardingMigrations.migrate(flyway);OnboardingMigrations.migrate(flyway);
         assertThat(admin.queryForObject("SELECT max(version) FROM player_service.flyway_schema_history",String.class)).isEqualTo("3");
-        assertThat(admin.queryForObject("SELECT max(version) FROM player_service.onboarding_schema_history",String.class)).isEqualTo("1");
+        assertThat(admin.queryForList(
+                "SELECT version FROM player_service.onboarding_schema_history WHERE type = 'SQL' ORDER BY installed_rank",
+                String.class)).containsExactly("1", "2");
+        assertThat(admin.queryForObject("""
+                SELECT NOT has_table_privilege('player_runtime', 'player_service.encounter_snapshots', 'UPDATE')
+                   AND NOT has_table_privilege('player_runtime', 'player_service.encounter_snapshots', 'DELETE')
+                """, Boolean.class)).isTrue();
     }
 }
