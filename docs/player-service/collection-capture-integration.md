@@ -46,3 +46,5 @@ The independent **Player–Collection capture receipt contract** CI job runs thi
 | Authoritative result lookup | Collection currently accepts a signed Encounter command. An additional authoritative Encounter result lookup remains a contract decision; this test does not claim to implement it. |
 
 Keep live Encounter settlement disabled until the production credential contract and remaining service integration are verified. Preserve signed player binding and existing TLS validation during reconciliation.
+
+See the [Encounter credential handoff](encounter-credentials.md) for the current route/scope matrix, issuance decision and activation acceptance checks.
