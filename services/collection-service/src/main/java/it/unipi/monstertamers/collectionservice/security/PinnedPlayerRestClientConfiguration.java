@@ -28,6 +28,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestTemplate;
 
 /** Builds the shared, verified HTTPS client used for outbound Player and identity calls. */
 @Configuration
@@ -37,8 +38,11 @@ public class PinnedPlayerRestClientConfiguration {
 			@Value("${collection.player.profile-uri}") URI playerProfileUri,
 			@Value("${collection.player.onboarding-uri}") URI playerOnboardingUri,
 			@Value("${collection.player.token-uri}") URI identityTokenUri,
+			@Value("${collection.security.starter-enabled:false}") boolean starterEnabled,
 			@Value("${collection.player.tls.certificate-sha256:}") String playerCertificatePins,
 			@Value("${collection.player.tls.identity-certificate-sha256:}") String identityCertificatePins) {
+		validatePins(playerCertificatePins, starterEnabled, "COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256");
+		validatePins(identityCertificatePins, starterEnabled, "COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256");
 		return create(playerProfileUri, playerOnboardingUri, identityTokenUri,
 				playerCertificatePins, identityCertificatePins);
 	}
@@ -49,6 +53,16 @@ public class PinnedPlayerRestClientConfiguration {
 		addPins(pinsByHost, profileUri, playerPins);
 		addPins(pinsByHost, onboardingUri, playerPins);
 		addPins(pinsByHost, tokenUri, identityPins);
+		return RestClient.builder().requestFactory(requestFactory(pinsByHost)).build();
+	}
+
+	static RestTemplate jwksRestTemplate(URI uri, String configuredPins, boolean starterEnabled) {
+		Set<String> pins = validatePins(configuredPins, starterEnabled, "COLLECTION_JWKS_TLS_CERTIFICATE_SHA256");
+		String host = httpsHost(uri);
+		return new RestTemplate(requestFactory(Map.of(host, pins)));
+	}
+
+	private static JdkClientHttpRequestFactory requestFactory(Map<String, Set<String>> pinsByHost) {
 		try {
 			TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
 			factory.init((KeyStore) null);
@@ -61,32 +75,50 @@ public class PinnedPlayerRestClientConfiguration {
 			SSLParameters parameters = new SSLParameters();
 			parameters.setEndpointIdentificationAlgorithm("HTTPS");
 			HttpClient httpClient = HttpClient.newBuilder().sslContext(context).sslParameters(parameters)
-					.connectTimeout(Duration.ofSeconds(5)).build();
+					.followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(5)).build();
 			JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
 			requestFactory.setReadTimeout(Duration.ofSeconds(10));
-			return RestClient.builder().requestFactory(requestFactory).build();
+			return requestFactory;
 		}
 		catch (Exception exception) {
-			throw new IllegalStateException("Could not configure verified Player HTTPS client", exception);
+			throw new IllegalStateException("Could not configure verified HTTPS client", exception);
 		}
 	}
 
 	private static void addPins(Map<String, Set<String>> target, URI uri, String configuredPins) {
-		if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
-			throw new IllegalArgumentException("Outbound Player and identity URLs must use HTTPS and contain no credentials");
-		}
 		Set<String> pins = parsePins(configuredPins);
-		String host = uri.getHost().toLowerCase(Locale.ROOT);
+		String host = httpsHost(uri);
 		Set<String> prior = target.putIfAbsent(host, pins);
 		if (prior != null && !prior.equals(pins)) {
 			throw new IllegalArgumentException("The same HTTPS host cannot have conflicting certificate pins");
 		}
 	}
 
+	private static String httpsHost(URI uri) {
+		if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
+			throw new IllegalArgumentException("Outbound service URLs must use HTTPS and contain no credentials");
+		}
+		return uri.getHost().toLowerCase(Locale.ROOT);
+	}
+
+	private static Set<String> validatePins(String configuredPins, boolean required, String setting) {
+		Set<String> pins;
+		try {
+			pins = parsePins(configuredPins);
+		}
+		catch (IllegalArgumentException exception) {
+			throw new IllegalArgumentException(setting + " is malformed: " + exception.getMessage(), exception);
+		}
+		if (required && pins.isEmpty()) {
+			throw new IllegalArgumentException(setting + " is required when starter traffic is enabled");
+		}
+		return pins;
+	}
+
 	static Set<String> parsePins(String configuredPins) {
 		if (configuredPins == null || configuredPins.isBlank()) return Set.of();
-		return Arrays.stream(configuredPins.split(","))
-				.map(String::trim).filter(pin -> !pin.isEmpty())
+		Set<String> pins = Arrays.stream(configuredPins.split(",", -1))
+				.map(String::trim)
 				.peek(pin -> {
 					if (!pin.matches("(?i)[0-9a-f]{64}")) {
 						throw new IllegalArgumentException("TLS certificate pins must be 64 hexadecimal SHA-256 characters");
@@ -94,6 +126,8 @@ public class PinnedPlayerRestClientConfiguration {
 				})
 				.map(pin -> pin.toLowerCase(Locale.ROOT))
 				.collect(Collectors.toUnmodifiableSet());
+		if (pins.size() > 2) throw new IllegalArgumentException("Configure at most the current and next TLS leaf pins");
+		return pins;
 	}
 
 	static final class LeafPinningTrustManager extends X509ExtendedTrustManager {

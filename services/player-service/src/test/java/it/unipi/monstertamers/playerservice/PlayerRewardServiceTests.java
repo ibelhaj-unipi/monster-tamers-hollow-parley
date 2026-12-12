@@ -19,7 +19,7 @@ class PlayerRewardServiceTests {
     private static final String POLICY="b".repeat(64);
     @BeforeEach void setup() {
         repository=mock(StandingReceiptRepository.class);collection=mock(CollectionReceiptClient.class);
-        service=new RewardSettlementService(repository,collection,new RewardSettings(RULES,POLICY,"internal","encounter","service-sub",URI.create("https://collection.example"),Path.of("/unused")));
+        service=new RewardSettlementService(repository,collection,new RewardSettings(RULES,POLICY,"internal","encounter","service-sub",URI.create("https://collection.example"),Path.of("/unused"),null));
     }
     private static CollectionReceipt receipt(String outcome, String decision, Integer before, Integer after, String kind, String amount) {
         return new CollectionReceipt(UUID.randomUUID(),UUID.randomUUID(),UUID.randomUUID(),"1","a".repeat(64),RULES,POLICY,outcome,2,UUID.randomUUID(),decision,before,after,new BonusEntitlement(UUID.randomUUID(),kind,amount),"collection-1","2026-11-10T00:00:00Z");
@@ -64,7 +64,7 @@ class PlayerRewardServiceTests {
         var r=receipt("ACCORD","NEW_SPECIES",null,1,"NONE","0");var c=command(r);
         var stored=new StandingReceipt(UUID.randomUUID(),c.playerId(),c.encounterId(),"1",c.resultDigest(),c.collectionReceiptId(),c.collectionReceiptDigest(),r.bonusEntitlement().entitlementId(),"20","0","20","0","20",1,UUID.randomUUID(),"2026-11-10T00:00:00Z");
         when(repository.find(c.encounterId())).thenReturn(Optional.of(new StandingReceiptRepository.StoredReceipt(c,RewardDigests.command(c),stored)));
-        var offline=new RewardSettlementService(repository,collection,new RewardSettings(null,null,null,null,null,null,null));
+        var offline=new RewardSettlementService(repository,collection,new RewardSettings(null,null,null,null,null,null,null,null));
         assertThat(offline.apply(c)).isEqualTo(new StandingReceiptRepository.SettlementResult(false,stored));
         verifyNoInteractions(collection);verify(repository,never()).settle(any(),anyInt(),any());
         var changed=new StandingCommand(c.playerId(),c.encounterId(),c.resultSeq(),c.resultDigest(),c.rulesVersion(),c.policyDigest(),"REBUFF",c.tier(),c.speciesId(),c.collectionReceiptId(),c.collectionReceiptDigest());
@@ -82,9 +82,9 @@ class PlayerRewardServiceTests {
     }
     @Test void invalidPolicyAndWireValuesFailClosed() {
         var r=receipt("ACCORD","NEW_SPECIES",null,1,"NONE","0");var c=command(r);
-        var wrongPolicy=new RewardSettlementService(repository,collection,new RewardSettings("other",POLICY,null,null,null,null,null));
+        var wrongPolicy=new RewardSettlementService(repository,collection,new RewardSettings("other",POLICY,null,null,null,null,null,null));
         assertThatThrownBy(()->wrongPolicy.apply(c)).isInstanceOfSatisfying(RewardException.class,e->assertThat(e.code()).isEqualTo("RULESET_MISMATCH"));
-        var absent=new RewardSettlementService(repository,collection,new RewardSettings(null,null,null,null,null,null,null));
+        var absent=new RewardSettlementService(repository,collection,new RewardSettings(null,null,null,null,null,null,null,null));
         assertThatThrownBy(()->absent.apply(c)).isInstanceOfSatisfying(RewardException.class,e->assertThat(e.code()).isEqualTo("RULESET_UNAVAILABLE"));
         for(String sequence:java.util.List.of("0","01","-1","1.0")) {
             var bad=new StandingCommand(c.playerId(),c.encounterId(),sequence,c.resultDigest(),c.rulesVersion(),c.policyDigest(),c.outcome(),c.tier(),c.speciesId(),c.collectionReceiptId(),c.collectionReceiptDigest());

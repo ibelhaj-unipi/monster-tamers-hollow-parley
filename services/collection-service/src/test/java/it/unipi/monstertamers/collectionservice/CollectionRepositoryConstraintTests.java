@@ -114,6 +114,10 @@ class CollectionRepositoryConstraintTests {
 		registry.add("COLLECTION_OIDC_AUDIENCE", () -> "collection-service-test");
 		registry.add("collection.security.internal-audience", () -> "service-internal-test");
 		registry.add("collection.security.starter-caller-azp", () -> "player-service-test");
+		registry.add("collection.security.starter-enabled", () -> true);
+		registry.add("collection.security.jwks-certificate-sha256", () -> "a".repeat(64));
+		registry.add("collection.player.tls.certificate-sha256", () -> "b".repeat(64));
+		registry.add("collection.player.tls.identity-certificate-sha256", () -> "c".repeat(64));
 		registry.add("collection.security.starter-caller-sub", () -> "service-account-player-test");
 		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
 		registry.add("spring.datasource.username", () -> RUNTIME_USER);
@@ -331,8 +335,10 @@ class CollectionRepositoryConstraintTests {
 		assertThat(replayResponse.getResponse().getContentAsString())
 				.isEqualTo(firstResponse.getResponse().getContentAsString());
 		var persistedReceipt = starterGrantReceiptRepository.findByPlayerId(playerId).orElseThrow();
-		assertThat(replayResponse.getResponse().getContentAsString())
-				.contains(persistedReceipt.getCommittedAt().toString());
+		String replayTimestamp = com.jayway.jsonpath.JsonPath.read(replayResponse.getResponse().getContentAsString(),
+				"$.committedAt");
+		assertThat(OffsetDateTime.parse(replayTimestamp).toInstant())
+				.isEqualTo(persistedReceipt.getCommittedAt().toInstant());
 		assertThat(persistedReceipt.getCommittedAt().getNano() % 1_000).isZero();
 		org.mockito.Mockito.verify(onboardingSourceClient, org.mockito.Mockito.times(1)).read(playerId);
 		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).hasSize(3);

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.security.MessageDigest;
+import java.net.URI;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
@@ -15,9 +16,73 @@ import java.util.Set;
 import java.util.HexFormat;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 class PinnedPlayerRestClientConfigurationTests {
+	private static final String CURRENT = "a".repeat(64);
+	private static final String NEXT = "b".repeat(64);
+	private static final URI JWKS = URI.create("https://identity.example.test/jwks");
+	private final ApplicationContextRunner playerContext = new ApplicationContextRunner()
+			.withUserConfiguration(PinnedPlayerRestClientConfiguration.class)
+			.withPropertyValues("collection.security.starter-enabled=true",
+					"collection.player.profile-uri=https://player.example.test/profile",
+					"collection.player.onboarding-uri=https://player.example.test/onboarding",
+					"collection.player.token-uri=https://identity.example.test/token");
+
+	@Test
+	void enabledStarterValidatesPlayerAndTokenPinsOnStartup() {
+		playerContext.withPropertyValues("collection.player.tls.certificate-sha256=" + CURRENT,
+				"collection.player.tls.identity-certificate-sha256=" + NEXT)
+				.run(context -> assertThat(context).hasBean("playerRestClient"));
+		playerContext.withPropertyValues("collection.player.tls.identity-certificate-sha256=" + NEXT)
+				.run(context -> assertThat(context.getStartupFailure())
+						.hasRootCauseMessage("COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256 is required when starter traffic is enabled"));
+		playerContext.withPropertyValues("collection.player.tls.certificate-sha256=" + CURRENT,
+				"collection.player.tls.identity-certificate-sha256=invalid")
+				.run(context -> assertThat(context.getStartupFailure())
+						.hasStackTraceContaining("COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256 is malformed"));
+	}
+
+	@Test
+	void requiresValidJwksPinsWhenBuildingTheEnabledDecoder() {
+		var security = new SecurityConfiguration();
+		var clock = java.time.Clock.systemUTC();
+		assertThat(security.collectionJwtDecoder(JWKS.toString(), "https://identity.example.test",
+				"collection", true, CURRENT + "," + NEXT, clock)).isNotNull();
+		assertThatThrownBy(() -> security.collectionJwtDecoder(JWKS.toString(), "https://identity.example.test",
+				"collection", true, "", clock))
+				.hasMessageContaining("COLLECTION_JWKS_TLS_CERTIFICATE_SHA256 is required");
+		assertThatThrownBy(() -> security.collectionJwtDecoder(JWKS.toString(), "https://identity.example.test",
+				"collection", true, "bad", clock))
+				.hasMessageContaining("COLLECTION_JWKS_TLS_CERTIFICATE_SHA256 is malformed");
+	}
+
+	@Test
+	void jwksOverlapAcceptsBothLeavesAndRetirementRejectsTheOldLeaf() throws Exception {
+		byte[] current = { 1 };
+		byte[] next = { 2 };
+		var digest = MessageDigest.getInstance("SHA-256");
+		var hex = HexFormat.of();
+		String currentPin = hex.formatHex(digest.digest(current));
+		String nextPin = hex.formatHex(digest.digest(next));
+		var currentLeaf = mock(X509Certificate.class);
+		var nextLeaf = mock(X509Certificate.class);
+		when(currentLeaf.getEncoded()).thenReturn(current);
+		when(nextLeaf.getEncoded()).thenReturn(next);
+		String host = JWKS.getHost();
+		var overlap = Map.of(host, PinnedPlayerRestClientConfiguration.parsePins(currentPin + "," + nextPin));
+		var rotated = Map.of(host, PinnedPlayerRestClientConfiguration.parsePins(nextPin));
+		PinnedPlayerRestClientConfiguration.LeafPinningTrustManager.verifyPeerPin(host,
+				new X509Certificate[] { currentLeaf }, overlap);
+		PinnedPlayerRestClientConfiguration.LeafPinningTrustManager.verifyPeerPin(host,
+				new X509Certificate[] { nextLeaf }, overlap);
+		PinnedPlayerRestClientConfiguration.LeafPinningTrustManager.verifyPeerPin(host,
+				new X509Certificate[] { nextLeaf }, rotated);
+		assertThatThrownBy(() -> PinnedPlayerRestClientConfiguration.LeafPinningTrustManager.verifyPeerPin(host,
+				new X509Certificate[] { currentLeaf }, rotated)).isInstanceOf(CertificateException.class);
+	}
+
 	@Test
 	void matchingHostAndLeafPinAreAccepted() throws Exception {
 		byte[] certificateBytes = { 1, 2, 3, 4 };

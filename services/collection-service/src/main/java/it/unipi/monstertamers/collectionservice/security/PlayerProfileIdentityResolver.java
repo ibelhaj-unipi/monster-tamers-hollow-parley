@@ -16,7 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
-/** Forwards the validated user token to Player's self endpoint; it never reads Player storage. */
+/** Resolves an existing Player through the read-only state endpoint using the validated user token. */
 @Component
 public class PlayerProfileIdentityResolver implements PlayerIdentityResolver {
 	private final RestClient playerClient;
@@ -35,9 +35,9 @@ public class PlayerProfileIdentityResolver implements PlayerIdentityResolver {
 	@Override
 	public UUID resolve(Jwt caller) {
 		try {
-			PlayerProfile profile = playerClient.post().uri(profileUri)
+			PlayerIdentity profile = playerClient.get().uri(profileUri)
 					.header(HttpHeaders.AUTHORIZATION, "Bearer " + caller.getTokenValue())
-					.retrieve().body(PlayerProfile.class);
+					.retrieve().body(PlayerIdentity.class);
 			if (profile == null || profile.playerId() == null) {
 				throw new ResponseStatusException(SERVICE_UNAVAILABLE, "Player identity is unavailable");
 			}
@@ -50,6 +50,9 @@ public class PlayerProfileIdentityResolver implements PlayerIdentityResolver {
 			if (exception.getStatusCode().value() == 403) {
 				throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Player identity is unavailable");
 			}
+			if (exception.getStatusCode().value() == 404) {
+				throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Player identity does not exist");
+			}
 			throw new ResponseStatusException(SERVICE_UNAVAILABLE, "Player identity is unavailable");
 		}
 		catch (RestClientException exception) {
@@ -57,5 +60,5 @@ public class PlayerProfileIdentityResolver implements PlayerIdentityResolver {
 		}
 	}
 
-	private record PlayerProfile(UUID playerId, String displayName) { }
+	private record PlayerIdentity(UUID playerId) { }
 }

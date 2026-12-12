@@ -4,23 +4,21 @@ Collection uses verified HTTPS for its outbound Player profile/onboarding reques
 
 Configure these deployment values:
 
-- `COLLECTION_PLAYER_PROFILE_URI` and `COLLECTION_PLAYER_ONBOARDING_URI` must point to the approved Player HTTPS origin.
+- `COLLECTION_PLAYER_PROFILE_URI` must point to the approved Player HTTPS state endpoint (`/api/v1/players/me/state`). `COLLECTION_PLAYER_ONBOARDING_URI` must point to the approved internal onboarding HTTPS endpoint.
 - `COLLECTION_PLAYER_TOKEN_URI` must point to the approved identity-provider HTTPS origin.
 - `COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256` is the Player leaf certificate's 64-character hexadecimal SHA-256 digest.
 - `COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256` is the identity-provider leaf certificate's 64-character hexadecimal SHA-256 digest.
+- `COLLECTION_OIDC_JWK_SET_URI` is the approved HTTPS JWKS endpoint. Set `COLLECTION_JWKS_TLS_CERTIFICATE_SHA256` to its leaf digest separately, even when it shares the token endpoint's hostname and leaf.
+- `COLLECTION_STARTER_ENABLED` defaults to `false`. Set it to `true` in the acceptance environment to allow authorized starter grants. When enabled, all three leaf pin settings are required at startup.
 - `COLLECTION_PLAYER_CLIENT_ID` and `COLLECTION_PLAYER_CLIENT_SECRET` are the Collection client-credentials pair for Player's onboarding-read API. Store the secret in a deployment secret.
 - `COLLECTION_STARTER_CALLER_AZP` and `COLLECTION_STARTER_CALLER_SUB` must match the Player client identity that calls the starter grant endpoint.
 - The token endpoint must issue the Collection source token with Player's public and distinct internal audiences, the configured Collection client `azp`/service subject, and `player:onboarding:read`. Collection requests that scope with `client_credentials`.
 - The JVM trust store must trust the presented certificate chain. Pinning is an additional per-host check and does not replace certificate validity, trust-chain or hostname validation.
-- A comma-separated list of digests is accepted only for an explicitly coordinated certificate rotation. Remove the retired digest after rotation; the retired certificate will then fail the pin check.
+- During the documented overlap, configure only the approved current and next digests as a comma-separated pair. Once the new leaf is active, remove the retired digest and restart Collection with only the new pin. New connections presenting the retired leaf will fail.
 
 An absent or mismatched pin fails closed when connecting to that HTTPS host. TLS failures from the Player or identity provider are surfaced as a retryable service-unavailable response and cannot authorize a starter grant. Exact active pins and trust-store certificates are deployment configuration; never commit them as credentials.
 
-## Policy decisions still required
-
-The JWT decoder fetches signing keys through a separate `NimbusJwtDecoder.withJwkSetUri(...)` client. The Player and identity leaf pins above do not cover that JWKS connection. Asad and the identity owner need to confirm whether the JWKS origin uses standard JVM HTTPS trust and hostname verification or also requires an explicit leaf pin. If pinning is required, record its host-specific pin input, rotation overlap, retired-leaf rejection and real HTTPS test coverage before enabling starter traffic. Do not infer the JWKS policy from the Player or token-endpoint pins.
-
-The current outbound client rejects malformed configured pins while creating the client, but accepts a missing pin value at startup; a request to that host then fails closed because no pin is available. Collection has no explicit starter-traffic enable switch today, so it cannot condition startup validation on that setting. Asad and the platform owner need to confirm whether missing required pins must fail startup whenever starter traffic is enabled. If yes, agree on the enablement property and required per-origin pin set before adding startup validation and its startup test. Until then, keep starter traffic disabled in deployed environments without all approved pins.
+The JWT decoder uses a dedicated HTTPS client. It requires a matching JWKS leaf pin in addition to verifying the certificate chain and hostname. With starter traffic disabled and no JWKS pin configured, Collection can start, but remote JWKS retrieval fails closed. Malformed configured pins fail startup in either mode.
 
 ## Owner handoff
 

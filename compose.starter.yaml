@@ -1,0 +1,13 @@
+# Opt in only with an approved Collection provider and service identity.
+services:
+  player-service:
+    environment:
+      PLAYER_ONBOARDING_COLLECTION_ORIGIN: https://collection-service:8443
+      PLAYER_ONBOARDING_COLLECTION_SUBJECT: ${PLAYER_ONBOARDING_COLLECTION_SUBJECT:?Set the Collection service-account subject}
+      PLAYER_ONBOARDING_COLLECTION_TOKEN_FILE: /run/player-starter-auth/token
+    volumes:
+      - type: bind
+        source: ${PLAYER_STARTER_TOKEN_DIRECTORY:?Set the host directory containing the Player starter service token}
+        target: /run/player-starter-auth
+        read_only: true
+        bind: {create_host_path: false}

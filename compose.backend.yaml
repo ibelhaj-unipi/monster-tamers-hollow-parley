@@ -1,0 +1,160 @@
+# Opt-in overlay for the service foundations on main.
+x-collection-image: &collection-image
+  image: collection-service:local
+  build:
+    context: ./services/collection-service
+    dockerfile: Dockerfile
+
+x-collection-process: &collection-process
+  <<: *collection-image
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  player-postgres:
+    networks:
+      - player-data
+    restart: unless-stopped
+
+  player-migrator:
+    networks:
+      - player-data
+
+  player-service:
+    restart: unless-stopped
+    networks:
+      - player-data
+      - backend
+    environment:
+      SERVER_PORT: "8443"
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: /run/tls/server.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /run/tls/server.key
+      PLAYER_ONBOARDING_COLLECTION_CERTIFICATE: /run/tls/collection.pem
+      PLAYER_REWARDS_COLLECTIONCERTIFICATE: /run/tls/collection.pem
+    volumes:
+      - type: bind
+        source: ${PLAYER_TLS_CERTIFICATE_FILE:?Set the Player server certificate file}
+        target: /run/tls/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAYER_TLS_PRIVATE_KEY_FILE:?Set the Player server private key file}
+        target: /run/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${COLLECTION_TLS_CERTIFICATE_FILE:?Set the Collection server certificate file}
+        target: /run/tls/collection.pem
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD-SHELL, "openssl s_client -brief -connect 127.0.0.1:8443 -verify_hostname player-service -CAfile /run/tls/server.pem -verify_return_error </dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+
+  collection-postgres:
+    image: postgres:16.10-alpine3.22@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
+    user: postgres
+    restart: unless-stopped
+    networks:
+      - collection-data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      POSTGRES_DB: ${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME}
+      POSTGRES_USER: ${COLLECTION_DB_ADMIN_USER:?Set COLLECTION_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${COLLECTION_DB_ADMIN_PASSWORD:?Set COLLECTION_DB_ADMIN_PASSWORD}
+      COLLECTION_DB_MIGRATION_USER: ${COLLECTION_DB_MIGRATION_USER:?Set COLLECTION_DB_MIGRATION_USER}
+      COLLECTION_DB_MIGRATION_PASSWORD: ${COLLECTION_DB_MIGRATION_PASSWORD:?Set COLLECTION_DB_MIGRATION_PASSWORD}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER}
+      COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:?Set COLLECTION_DB_RUNTIME_PASSWORD}
+    volumes:
+      - collection-postgres-data:/var/lib/postgresql/data
+      - ./services/collection-service/db/collection-init.sql:/docker-entrypoint-initdb.d/10-collection-roles.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  collection-migrator:
+    <<: *collection-process
+    restart: "no"
+    networks:
+      - collection-data
+    entrypoint:
+      - java
+      - -Dloader.main=it.unipi.monstertamers.collectionservice.CollectionMigrationCommand
+      - -cp
+      - /app/collection-service.jar
+      - org.springframework.boot.loader.launch.PropertiesLauncher
+    environment:
+      COLLECTION_DB_URL: jdbc:postgresql://collection-postgres:5432/${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME}
+      COLLECTION_DB_MIGRATION_USER: ${COLLECTION_DB_MIGRATION_USER:?Set COLLECTION_DB_MIGRATION_USER}
+      COLLECTION_DB_MIGRATION_PASSWORD: ${COLLECTION_DB_MIGRATION_PASSWORD:?Set COLLECTION_DB_MIGRATION_PASSWORD}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER}
+    depends_on:
+      collection-postgres:
+        condition: service_healthy
+
+  collection-service:
+    <<: *collection-process
+    restart: unless-stopped
+    networks:
+      - collection-data
+      - backend
+    environment:
+      COLLECTION_DB_URL: jdbc:postgresql://collection-postgres:5432/${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME}
+      COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER}
+      COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:?Set COLLECTION_DB_RUNTIME_PASSWORD}
+      COLLECTION_OIDC_ISSUER: https://${COLLECTION_OIDC_ISSUER_ADDRESS:?Set issuer host and path without scheme}
+      COLLECTION_OIDC_JWK_SET_URI: https://${COLLECTION_OIDC_JWKS_ADDRESS:?Set JWKS host and path without scheme}
+      COLLECTION_OIDC_AUDIENCE: ${COLLECTION_OIDC_AUDIENCE:?Set COLLECTION_OIDC_AUDIENCE}
+      COLLECTION_JWKS_TLS_CERTIFICATE_SHA256: ${COLLECTION_JWKS_TLS_CERTIFICATE_SHA256:?Set the Collection JWKS leaf SHA-256 pin}
+      COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256: ${COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256:-}
+      COLLECTION_STARTER_ENABLED: "false"
+      COLLECTION_TLS_CERTIFICATE: /run/tls/server.pem
+      COLLECTION_TLS_PRIVATE_KEY: /run/tls/server.key
+    volumes:
+      - type: bind
+        source: ${COLLECTION_TLS_CERTIFICATE_FILE:?Set the Collection server certificate file}
+        target: /run/tls/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${COLLECTION_TLS_PRIVATE_KEY_FILE:?Set the Collection server private key file}
+        target: /run/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      collection-postgres:
+        condition: service_healthy
+      collection-migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD-SHELL, "openssl s_client -brief -connect 127.0.0.1:8443 -verify_hostname collection-service -CAfile /run/tls/server.pem -verify_return_error </dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+
+networks:
+  player-data:
+    internal: true
+  collection-data:
+    internal: true
+  backend:
+
+volumes:
+  collection-postgres-data:

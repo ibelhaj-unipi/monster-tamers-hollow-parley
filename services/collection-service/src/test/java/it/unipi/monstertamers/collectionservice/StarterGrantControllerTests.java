@@ -35,6 +35,8 @@ import it.unipi.monstertamers.collectionservice.security.SecurityConfiguration;
 		"spring.security.oauth2.resourceserver.jwt.jwk-set-uri=https://identity.example.test/jwks",
 		"spring.security.oauth2.resourceserver.jwt.audiences=collection-test",
 		"collection.security.internal-audience=service-internal",
+		"collection.security.starter-enabled=true",
+		"collection.security.jwks-certificate-sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"collection.security.starter-caller-azp=player-service",
 		"collection.security.starter-caller-sub=service-account-player-service"})
 @ImportAutoConfiguration(ServletWebSecurityAutoConfiguration.class)

@@ -21,14 +21,13 @@ public final class PlayerMigrationCommand {
 			String password = required(environment, "PLAYER_DB_MIGRATION_PASSWORD");
 			String runtimeRole = required(environment, "PLAYER_DB_RUNTIME_USER");
 
-			Flyway.configure()
+			it.unipi.monstertamers.playerservice.onboarding.OnboardingMigrations.migrate(Flyway.configure()
 				.dataSource(url, username, password)
 				.locations("classpath:db/migration")
 				.defaultSchema("player_service")
 				.schemas("player_service")
 				.placeholders(Map.of("runtime-role", runtimeRole))
-				.load()
-				.migrate();
+				.load());
 			return 0;
 		}
 		catch (RuntimeException exception) {

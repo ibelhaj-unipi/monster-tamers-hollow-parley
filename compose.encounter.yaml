@@ -1,0 +1,140 @@
+# Opt-in overlay adding the Encounter Service foundation next to the Player and Collection backend services.
+# Usage: docker compose -f compose.yaml -f compose.backend.yaml -f compose.encounter.yaml \
+#          --env-file .env.example --env-file .env.backend.example up
+# Collection team-snapshot/capture endpoints are not implemented upstream yet, so settlement stays PENDING (and
+# admissions are rejected as technical failures) until they exist; nothing here publishes a host port.
+x-encounter-image: &encounter-image
+  image: encounter-service:local
+  build:
+    context: ./services/encounter-service
+    dockerfile: Dockerfile
+
+x-encounter-process: &encounter-process
+  <<: *encounter-image
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  encounter-postgres:
+    image: postgres:16.10-alpine3.22@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297
+    user: postgres
+    restart: unless-stopped
+    networks:
+      - encounter-data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      POSTGRES_DB: ${ENCOUNTER_DB_NAME:?Set ENCOUNTER_DB_NAME}
+      POSTGRES_USER: ${ENCOUNTER_DB_ADMIN_USER:?Set ENCOUNTER_DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${ENCOUNTER_DB_ADMIN_PASSWORD:?Set ENCOUNTER_DB_ADMIN_PASSWORD}
+      ENCOUNTER_DB_MIGRATION_USER: ${ENCOUNTER_DB_MIGRATION_USER:?Set ENCOUNTER_DB_MIGRATION_USER}
+      ENCOUNTER_DB_MIGRATION_PASSWORD: ${ENCOUNTER_DB_MIGRATION_PASSWORD:?Set ENCOUNTER_DB_MIGRATION_PASSWORD}
+      ENCOUNTER_DB_RUNTIME_USER: ${ENCOUNTER_DB_RUNTIME_USER:?Set ENCOUNTER_DB_RUNTIME_USER}
+      ENCOUNTER_DB_RUNTIME_PASSWORD: ${ENCOUNTER_DB_RUNTIME_PASSWORD:?Set ENCOUNTER_DB_RUNTIME_PASSWORD}
+    volumes:
+      - encounter-postgres-data:/var/lib/postgresql/data
+      - ./services/encounter-service/db/encounter-init.sql:/docker-entrypoint-initdb.d/10-encounter-roles.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  encounter-migrator:
+    <<: *encounter-process
+    restart: "no"
+    networks:
+      - encounter-data
+    entrypoint:
+      - java
+      - -Dloader.main=it.unipi.monstertamers.encounterservice.EncounterMigrationCommand
+      - -cp
+      - /app/encounter-service.jar
+      - org.springframework.boot.loader.launch.PropertiesLauncher
+    environment:
+      ENCOUNTER_DB_URL: jdbc:postgresql://encounter-postgres:5432/${ENCOUNTER_DB_NAME:?Set ENCOUNTER_DB_NAME}
+      ENCOUNTER_DB_MIGRATION_USER: ${ENCOUNTER_DB_MIGRATION_USER:?Set ENCOUNTER_DB_MIGRATION_USER}
+      ENCOUNTER_DB_MIGRATION_PASSWORD: ${ENCOUNTER_DB_MIGRATION_PASSWORD:?Set ENCOUNTER_DB_MIGRATION_PASSWORD}
+      ENCOUNTER_DB_RUNTIME_USER: ${ENCOUNTER_DB_RUNTIME_USER:?Set ENCOUNTER_DB_RUNTIME_USER}
+    depends_on:
+      encounter-postgres:
+        condition: service_healthy
+
+  encounter-service:
+    <<: *encounter-process
+    restart: unless-stopped
+    networks:
+      - encounter-data
+      - backend
+    environment:
+      SERVER_PORT: "8443"
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: /run/tls/server.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /run/tls/server.key
+      ENCOUNTER_DB_URL: jdbc:postgresql://encounter-postgres:5432/${ENCOUNTER_DB_NAME:?Set ENCOUNTER_DB_NAME}
+      ENCOUNTER_DB_RUNTIME_USER: ${ENCOUNTER_DB_RUNTIME_USER:?Set ENCOUNTER_DB_RUNTIME_USER}
+      ENCOUNTER_DB_RUNTIME_PASSWORD: ${ENCOUNTER_DB_RUNTIME_PASSWORD:?Set ENCOUNTER_DB_RUNTIME_PASSWORD}
+      ENCOUNTER_OIDC_ISSUER: https://${ENCOUNTER_OIDC_ISSUER_ADDRESS:?Set issuer host and path without scheme}
+      ENCOUNTER_OIDC_JWK_SET_URI: https://${ENCOUNTER_OIDC_JWKS_ADDRESS:?Set JWKS host and path without scheme}
+      ENCOUNTER_OIDC_AUDIENCE: ${ENCOUNTER_OIDC_AUDIENCE:?Set ENCOUNTER_OIDC_AUDIENCE}
+      ENCOUNTER_COLLECTION_ORIGIN: https://collection-service:8443
+      ENCOUNTER_COLLECTION_CERTIFICATE: /run/tls/collection.pem
+      ENCOUNTER_COLLECTION_TOKEN_FILE: /run/encounter-auth/collection-token
+      ENCOUNTER_PLAYER_ORIGIN: https://player-service:8443
+      ENCOUNTER_PLAYER_CERTIFICATE: /run/tls/player.pem
+      ENCOUNTER_PLAYER_TOKEN_FILE: /run/encounter-auth/player-token
+      # Keep live settlement off until Collection capture and player-bound tokens are agreed and verified.
+      ENCOUNTER_SETTLEMENT_WORKER_ENABLED: "false"
+    volumes:
+      - type: bind
+        source: ${ENCOUNTER_TLS_CERTIFICATE_FILE:?Set the Encounter server certificate file}
+        target: /run/tls/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ENCOUNTER_TLS_PRIVATE_KEY_FILE:?Set the Encounter server private key file}
+        target: /run/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${COLLECTION_TLS_CERTIFICATE_FILE:?Set the Collection server certificate file}
+        target: /run/tls/collection.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAYER_TLS_CERTIFICATE_FILE:?Set the Player server certificate file}
+        target: /run/tls/player.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ENCOUNTER_TOKEN_DIRECTORY:?Set the directory holding the rotating Encounter service tokens}
+        target: /run/encounter-auth
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      encounter-postgres:
+        condition: service_healthy
+      encounter-migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD-SHELL, "openssl s_client -brief -connect 127.0.0.1:8443 -verify_hostname encounter-service -CAfile /run/tls/server.pem -verify_return_error </dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+
+networks:
+  encounter-data:
+    internal: true
+  backend:
+
+volumes:
+  encounter-postgres-data:

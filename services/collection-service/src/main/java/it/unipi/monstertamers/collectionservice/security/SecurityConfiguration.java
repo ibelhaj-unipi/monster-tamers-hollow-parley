@@ -23,6 +23,7 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.authorization.AuthorizationDecision;
 
 import java.time.Clock;
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -42,6 +43,7 @@ public class SecurityConfiguration {
 	SecurityFilterChain securityFilterChain(HttpSecurity http, ApiErrorWriter errors,
 			@Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String publicAudience,
 			@Value("${collection.security.internal-audience:}") String internalAudience,
+			@Value("${collection.security.starter-enabled:false}") boolean starterEnabled,
 			@Value("${collection.security.starter-caller-azp:}") String expectedAzp,
 			@Value("${collection.security.starter-caller-sub:}") String expectedSubject,
 			@Value("${collection.security.team-snapshot-caller-azp:}") String snapshotCallerAzp,
@@ -62,7 +64,7 @@ public class SecurityConfiguration {
 							}
 							Jwt token = jwtAuthentication.getToken();
 							var audiences = token.getAudience();
-							boolean allowed = context.getRequest().isSecure()
+							boolean allowed = starterEnabled && context.getRequest().isSecure()
 									&& !publicAudience.isBlank()
 									&& !internalAudience.isBlank()
 									&& !internalAudience.equals(publicAudience)
@@ -131,8 +133,11 @@ public class SecurityConfiguration {
 			@Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
 			@Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
 			@Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String audience,
+			@Value("${collection.security.starter-enabled:false}") boolean starterEnabled,
+			@Value("${collection.security.jwks-certificate-sha256:}") String jwksPins,
 			Clock clock) {
-		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+		var https = PinnedPlayerRestClientConfiguration.jwksRestTemplate(URI.create(jwkSetUri), jwksPins, starterEnabled);
+		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).restOperations(https).build();
 		decoder.setJwtValidator(tokenValidator(issuer, audience, clock));
 		return decoder;
 	}

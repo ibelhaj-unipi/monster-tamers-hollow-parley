@@ -23,7 +23,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import it.unipi.monstertamers.playerservice.player.domain.Player;
 import it.unipi.monstertamers.playerservice.player.persistence.PlayerRepository;
 
-@SpringBootTest
+@SpringBootTest(properties="player.onboarding.worker-enabled=false")
 @Testcontainers
 class PlayerPersistenceIntegrationTests {
 

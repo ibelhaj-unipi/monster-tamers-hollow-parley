@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
+import it.unipi.monstertamers.playerservice.security.PinnedHttpsClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -31,8 +32,14 @@ public class CollectionReceiptClient {
 
     public CollectionReceiptClient(RewardSettings settings) {
         this.settings = settings;
-        this.client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER).build();
+        var origin = settings.collectionOrigin();
+        if (origin != null && (!"https".equals(origin.getScheme()) || origin.getHost() == null
+                || origin.getUserInfo() != null || origin.getQuery() != null || origin.getFragment() != null
+                || !(origin.getPath().isEmpty() || origin.getPath().equals("/"))
+                || settings.collectionTokenFile() == null || settings.collectionCertificate() == null)) {
+            throw new IllegalArgumentException("Collection receipts require an HTTPS origin, service credential and pinned certificate");
+        }
+        this.client = origin == null ? null : PinnedHttpsClient.create(settings.collectionCertificate());
         this.json = JsonMapper.builder().disable(tools.jackson.databind.MapperFeature.ALLOW_COERCION_OF_SCALARS)
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
             .withCoercionConfig(tools.jackson.databind.type.LogicalType.Textual, c -> c
@@ -44,10 +51,7 @@ public class CollectionReceiptClient {
 
     public CollectionReceipt fetch(UUID encounterId) {
         var origin = settings.collectionOrigin();
-        if (origin == null || !"https".equals(origin.getScheme()) || origin.getHost() == null
-                || origin.getUserInfo() != null || origin.getQuery() != null || origin.getFragment() != null
-                || !(origin.getPath().isEmpty() || origin.getPath().equals("/"))
-                || settings.collectionTokenFile() == null) {
+        if (client == null) {
             throw new RewardException(503, "DEPENDENCY_UNAVAILABLE", true);
         }
         CompletableFuture<HttpResponse<byte[]>> pending = null;

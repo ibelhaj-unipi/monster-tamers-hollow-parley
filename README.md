@@ -45,7 +45,7 @@ The Maven tests that use Testcontainers require a Docker daemon that Testcontain
 
 ## Continuous integration
 
-The first CI workflow runs on pull requests targeting `main` and pushes to `main`, using Ubuntu 24.04 and Java 21 Temurin. It runs the same Maven and component-test commands shown above, then runs the pinned SpotBugs check:
+The CI workflow runs on pull request events and on pushes to `main`. The Player job uses Ubuntu 24.04 and Java 21 Temurin to run the Maven and component tests shown above, plus the pinned SpotBugs check:
 
 ```sh
 cd services/player-service
@@ -55,11 +55,17 @@ cd ../..
 python3 -m unittest discover -s tests/component/player-service -v
 ```
 
-The workflow also runs Trivy's filesystem vulnerability scanner against `services/player-service`, using the Maven project manifest/dependency scope and failing on High or Critical findings. This is not a built-container image scan. The GitHub Actions job summary reports Maven/component test counts and per-check outcomes. Surefire, SpotBugs, Trivy, and component test reports are uploaded as the `ci-reports` workflow artifact, including when a check fails. Action-level caches are disabled so the workflow does not invoke mutable transitive cache actions.
+The Player job scans Maven dependencies with Trivy and uploads Surefire, SpotBugs, Trivy, and component reports as `ci-reports`. The job summary reports test counts and check outcomes.
 
-This initial workflow does not verify complete Compose runtime startup, the Codespace Docker bridge behavior, the unimplemented services or complete architecture, container images (the image-scan requirement remains open), or broad application security/SAST coverage. It uses no application credentials. The workflow source is mirrored at `docs/workflows/ci.yml`; CI checks that the two copies remain identical.
+Independent Player and Collection jobs build the runtime images from their service Dockerfiles and scan them in the runner's local Docker daemon. Both scan types fail on HIGH or CRITICAL vulnerabilities. Each image job records the built image ID and uploads its JSON report, including on vulnerability failures. Image builds and scans use no application credentials or registry pushes. The workflow source is mirrored at `docs/workflows/ci.yml`, and CI checks that the copies match.
+
+The gate fixture job scans two disposable images from a temporary build context. It checks that the clean image passes and that the image containing a checksum-pinned Log4j test JAR fails with the vulnerability exit code and reports CVE-2021-44228. The fixture images are never started or shipped.
+
+Both runtime images use the same digest-pinned Temurin Java 21 JRE on Alpine. CI starts each built image as UID/GID 10001 with a read-only filesystem and checks Java, CA bundles and an HTTPS response using a disposable certificate and PostgreSQL instance. The separate Collection job runs Maven verification and SpotBugs.
 
 ### Compose operations
+
+When enabling Player reward settlement, set `player.rewards.collection-origin` to Collection's HTTPS origin, `player.rewards.collection-token-file` to the service credential path, and `player.rewards.collection-certificate` to a read-only PEM file containing Collection's current leaf. Player refuses to start with an invalid pin when this origin is configured. Replace the pin with the new server leaf and restart Player when rotating the Collection certificate.
 
 Run these commands from the repository root:
 
@@ -76,19 +82,51 @@ docker compose down
 
 ## Current stack and limitations
 
-- Only a Player database migrator, Player Service, and PostgreSQL are present; the stack does not provide the required complete-backend startup.
-- In this Codespace, an isolated Compose run started PostgreSQL and reported it healthy, but the one-shot migrator timed out connecting and exited before Flyway V1. The dependent Player Service container was not created because it waits for successful migration. Separately, a minimal two-container TCP test on a fresh user bridge resolved its peer name but timed out, although the listener accepted loopback connections. The exact Docker host datapath cause is unconfirmed; successful app-to-database startup has not been verified here.
-- The API Gateway, Collection Service, Encounter Service, and frontend are not included.
-- HTTPS/TLS is not configured, PostgreSQL JDBC TLS is not enforced, and database volume encryption at rest is not configured.
-- No application host port is published, so there is no browser-facing application route in this scaffold.
-- The PostgreSQL image reference has a pinned digest, but this configuration alone does not establish that the digest was independently verified.
+The default Compose project still runs Player and its PostgreSQL database. The opt-in backend overlay adds the Collection foundation on main and switches both application listeners to HTTPS. Collection supports authenticated catalogue access. Starter allocation and the Collection outbound pin contract are still under review in [PR #34](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/pull/34) and [Issue #28](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/issues/28). Use the overlay for development and integration verification.
 
-All three Compose services are configured to run as non-root users: the Player Service and one-shot migrator use UID/GID 10001, and PostgreSQL uses its image-defined `postgres` user. Do not infer completion of requirements that this interim stack does not implement.
+### Start the Player and Collection foundation
+
+Use Docker Engine with Compose v2, OpenSSL, and an HTTPS OIDC issuer trusted by the application JVMs. Keep `.env`, `.env.backend` and private key material local. Copy `.env.example` to `.env` if needed, and copy `.env.backend.example` to `.env.backend`. Replace sample credentials with distinct generated passwords, set the issuer and JWKS inputs, and supply absolute host paths for each server's PEM certificate and private key. Collection issuer and JWKS settings take a host and path without the scheme because the overlay adds `https://`.
+
+Set `COLLECTION_JWKS_TLS_CERTIFICATE_SHA256` to the HTTPS JWKS leaf's SHA-256 digest, including when starter traffic is disabled. Set `COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256` for personal Collection and team reads and ensure Collection's JVM trusts the Player certificate chain. Those routes need a browser JWT with both the Collection and Player audiences. The stock overlay keeps starter grants disabled.
+
+For a development deployment, use a dedicated self-signed leaf per service with the matching DNS SAN, `player-service` or `collection-service`. Bind files must be readable by UID/GID `10001:10001` in the container. On Linux, make the key owned by UID 10001 with mode `0400` or `0600`, and protect the host directory and env files. The overlay mounts the files read-only. Mounting Collection's public leaf in Player also prepares the existing starter and reward pin settings. The overlay leaves those outbound clients disabled until their origins and service credential mounts can be configured against an approved provider.
+
+```sh
+backend() {
+  docker compose --env-file .env --env-file .env.backend \
+    -f compose.yaml -f compose.backend.yaml "$@"
+}
+backend config --quiet
+backend up --build --wait --wait-timeout 180
+backend ps -a
+backend logs --tail=100 player-migrator collection-migrator
+backend stop
+backend down
+```
+
+Each PostgreSQL instance has a private network and its own named volume. Each migrator waits for its database, runs once under its migration role, and gates its application on successful exit. Applications receive runtime credentials and join the shared backend network. Neither database nor application publishes a host port. PostgreSQL uses the image's `postgres` account. Applications and migrators run as UID/GID 10001 with read-only filesystems and dropped capabilities. JDBC uses the isolated database networks. Database TLS and volume encryption are future deployment work.
+
+Check that both migrators exited with code zero and both applications are healthy. Application probes verify each HTTPS listener with the mounted leaf and service hostname. A failed migrator blocks its application. Check database startup and migrator logs, and check that the PEM files exist, have the correct SAN, match their keys and are readable by UID 10001. PostgreSQL initialization SQL runs when the volume is first created. Changing an env password afterward requires rotating the corresponding database role as well. `backend down` preserves both volumes. Use `backend down --volumes` only for disposable data.
+
+The existing Player configuration test command above also validates the backend overlay. CI runs `bash tests/component/backend-compose-smoke.sh` on a Docker runner to verify the actual containers. Run the same script on a disposable Linux host with Docker, Compose v2, OpenSSL, curl, jq, Python 3, JDK keytool and sudo. It generates credentials and TLS material, publishes temporary loopback app ports, and checks migrations, HTTPS, wrong trust, database isolation and recovery. A disposable HTTPS JWKS fixture also verifies authenticated Player provisioning, Charter replay and conflict, restart durability and owner isolation. The fixture serves keys for signed test tokens. Live Keycloak login and starter allocation are separate acceptance gates. The script removes its isolated project and volumes when finished.
+
+### Wire the starter client after provider acceptance
+
+After a reviewed Collection provider passes the real starter acceptance suite, add `-f compose.starter.yaml` after the backend overlay. Set `PLAYER_STARTER_TOKEN_DIRECTORY` to a dedicated host directory and `PLAYER_ONBOARDING_COLLECTION_SUBJECT` to the agreed Collection service-account subject for Player's onboarding source endpoint. The override points Player at Collection's internal HTTPS listener and uses the backend overlay's pinned Collection leaf. The default Player and backend configurations leave outbound starter calls disabled.
+
+Mount only the Player service token in that directory as `token`. Give UID/GID `10001:10001` read access to the file and traversal access to the directory. Use issuer-signed credentials with the agreed Player service caller identity, Collection public and internal audiences, and `collection:starter-grant:write` scope. Rotate short-lived tokens by writing a restricted replacement in the same host directory and atomically renaming it over `token`. Player reads the current file on each attempt, and the directory bind exposes the replacement without restarting Player. During TLS leaf rotation, recreate Player with the new read-only pin mount after coordinating the provider certificate change. Never reuse a player login token.
+
+### Integration points
+
+- **Encounter:** Add its verified image, one-shot migrator and private PostgreSQL network and volume once Kumar's implementation lands. Attach the application to the backend network after its contracts are reviewed.
+- **Gateway and Keycloak:** Gateway will be the external HTTPS entry point. Route only reviewed public APIs and connect Gateway to the backend network. Run Keycloak with its own private database network. Configure the approved issuer, JWKS, service audiences and per-origin certificate pins before enabling backend calls. Collection verifies JWKS certificate trust and hostname and requires a matching leaf pin.
+- **Vue:** Configure the browser client with Gateway's public HTTPS URL and approved login flow once those contracts land.
 
 ### Repository structure
 
 - `services/player-service/`: Player Service Spring Boot application, Maven wrapper, database migration, and tests.
-- `services/collection-service/` and `services/encounter-service/`: reserved service areas; they are not implemented in the current stack.
+- `services/collection-service/`: Collection service foundation, catalogue and migrations.
 - `gateway/`: API Gateway area; no Gateway is included in the current stack.
 - `frontend/`: frontend area; no frontend is included in the current stack.
 - `infrastructure/`: PostgreSQL initialization SQL. Certificate and Keycloak configuration are not included yet.
@@ -96,6 +134,7 @@ All three Compose services are configured to run as non-root users: the Player S
 - `docs/api/`: the Player Service OpenAPI specification. Architecture, completed-backlog, and testing documentation are not included yet. The local recovery workspace also contains professor source documents and an internal traceability record; neither is part of the initial publication. The professor documents remain excluded until redistribution permission is confirmed.
 - `docs/team-handover.md`: team-facing status, architecture ownership, collaboration workflow, and proposed work split.
 - `compose.yaml`: current local Player Service and PostgreSQL Compose configuration.
+- `compose.backend.yaml`: opt-in Player and Collection foundation overlay.
 
 ### Proposed team workflow
 
