@@ -1,0 +1,24 @@
+meta {
+  name: List A teams
+  type: http
+  seq: 28
+}
+
+get {
+  url: {{public_url}}/api/v1/teams
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('List A teams', function () {
+    expect(res.getStatus()).to.equal(200);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(b.items.some(x => x.teamId === get('team_id'))).to.equal(true);
+  });
+}

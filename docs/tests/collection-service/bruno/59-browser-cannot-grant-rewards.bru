@@ -1,0 +1,31 @@
+meta {
+  name: Browser cannot grant rewards
+  type: http
+  seq: 59
+}
+
+post {
+  url: {{direct_url}}/internal/players/{{player_id}}/monsters/grant
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "speciesId": "10000000-0000-4000-8000-000000000004",
+    "idempotencyKey": "legacy-{{encounter_id}}"
+  }
+}
+
+tests {
+  test('Browser cannot grant rewards', function () {
+    expect(res.getStatus()).to.equal(403);
+    const b = res.getBody();
+    expect(b.code === 'FORBIDDEN' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

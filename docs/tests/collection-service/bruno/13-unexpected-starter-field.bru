@@ -1,0 +1,33 @@
+meta {
+  name: Unexpected starter field
+  type: http
+  seq: 13
+}
+
+put {
+  url: {{direct_url}}/internal/v1/players/{{player_id}}/starter-grant
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{starter_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "grantId": "{{grant_id}}",
+    "rulesVersion": "v1.0",
+    "starterPolicyDigest": "{{starter_policy_digest}}",
+    "bond": 5
+  }
+}
+
+tests {
+  test('Unexpected starter field', function () {
+    expect(res.getStatus()).to.equal(400);
+    const b = res.getBody();
+    expect(b.code === 'INVALID_REQUEST' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

@@ -1,0 +1,39 @@
+meta {
+  name: Reject client supplied Bond
+  type: http
+  seq: 45
+}
+
+put {
+  url: {{direct_url}}/internal/v1/encounter-captures/{{encounter_id}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{service_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "playerId": "{{player_id}}",
+    "encounterId": "{{encounter_id}}",
+    "resultSeq": "{{result_seq}}",
+    "resultDigest": "{{result_digest}}",
+    "rulesVersion": "v1.0",
+    "policyDigest": "{{policy_digest}}",
+    "outcome": "ACCORD",
+    "tier": 1,
+    "speciesId": "10000000-0000-4000-8000-000000000001",
+    "bondAfter": 5
+  }
+}
+
+tests {
+  test('Reject client supplied Bond', function () {
+    expect(res.getStatus()).to.equal(400);
+    const b = res.getBody();
+    expect(b.code === 'INVALID_REQUEST' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

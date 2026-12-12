@@ -1,0 +1,23 @@
+meta {
+  name: Malformed team token
+  type: http
+  seq: 58
+}
+
+get {
+  url: {{public_url}}/api/v1/teams
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer malformed
+}
+
+tests {
+  test('Malformed team token', function () {
+    expect(res.getStatus()).to.equal(401);
+    const b = res.getBody();
+    expect(b.code === 'UNAUTHENTICATED' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

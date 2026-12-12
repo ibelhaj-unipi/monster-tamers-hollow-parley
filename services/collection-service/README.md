@@ -74,7 +74,13 @@ mvn -B clean test
 mvn -B spotbugs:check
 ```
 
-The PostgreSQL tests use Testcontainers and require a local Docker daemon. `docs/tests/collection-service/collection-service.postman_collection.json` contains valid and invalid examples for the enabled catalogue, personal collection, nickname, and internal starter-grant routes.
+The PostgreSQL tests use Testcontainers and require a local Docker daemon. To measure line and branch coverage without changing the build, run
+
+```sh
+mvn -B clean org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent verify org.jacoco:jacoco-maven-plugin:0.8.13:report
+```
+
+Open `target/site/jacoco/index.html`. The optional CLI tests run separately.
 
 ## HTTPS runtime and image
 
@@ -115,14 +121,15 @@ Only GET health is anonymous. The route and method allowlist rejects unlisted op
 
 The JSON body limit is 16 KiB including chunked requests. Larger bodies return 413. Unknown and duplicate fields, trailing JSON values, malformed UUIDs, control characters and unsafe names are rejected. Display names use NFC normalization. Render user-facing strings as text. Responses omit stack traces and exception details.
 
-## Team API checks
+## Bruno CLI
 
-The Postman collection creates, reads, and deletes a named team. It also checks duplicate names, foreign monster IDs, and malformed JWTs. Set `monster_id` to a monster owned by the authenticated player and `other_player_monster_id` to a monster owned by another player. Configure the player and service tokens and use a verified CA bundle with Newman:
+The [API test guide](../../docs/tests/collection-service/README.md) includes a disposable Maven run, a Postman export, test credentials setup and Locust task candidates. The suite grants monsters and settles an encounter. Use fresh test players and an isolated database for each run.
+
+With Bruno CLI 4.4.0 installed, copy `bruno/environments/example.bru` from the test directory outside the repository. Fill in the URLs, raw tokens and IDs as described in the guide. From the repository root, run the requests in order
 
 ```sh
-newman run docs/tests/collection-service/collection-service.postman_collection.json \
-  --ssl-extra-ca-certs /path/to/collection-test-ca.pem \
-  --env-var collection_base_url=https://collection-service:8443
+cd docs/tests/collection-service/bruno
+bru run --env-file /secure/local.bru --cacert /secure/test-ca.pem
 ```
 
-The team calls are stateful and should run in collection order: create the team, read it, check duplicate names and foreign monster IDs, then delete it.
+Only `public_url` may point to a gateway. Keep `direct_url` on the private Collection HTTPS address for all internal requests.
