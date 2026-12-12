@@ -76,6 +76,15 @@ public class Team {
 		this.updatedAt = updatedAt;
 	}
 
+	public void touch(OffsetDateTime updatedAt) {
+		this.updatedAt = updatedAt;
+	}
+
+	public void markValid() {
+		this.valid = true;
+		this.validationCodes = new String[0];
+	}
+
 	public OffsetDateTime getCreatedAt() {
 		return createdAt;
 	}
@@ -91,11 +100,5 @@ public class Team {
 	public boolean isValid() { return valid; }
 
 	public String[] getValidationCodes() { return validationCodes.clone(); }
-
-	public void saveMembers(java.util.List<OwnedMonster> members, OffsetDateTime updatedAt) {
-		this.updatedAt = updatedAt;
-		this.valid = !members.isEmpty();
-		this.validationCodes = members.isEmpty() ? new String[] { "TEAM_EMPTY" } : new String[0];
-	}
 
 }

@@ -3,9 +3,10 @@ info:
   title: Monster Tamers Collection Service API
   version: 1.0.0
   description: >-
-    Authenticated catalogue and personal collection routes plus a source-bound,
-    Player-only starter grant. Personal collection routes forward the validated
-    caller JWT to Player POST /api/v1/players/me to obtain the canonical playerId.
+    Authenticated catalogue, collection and team routes plus internal service operations.
+    The public gateway must never route or rewrite requests to /internal.
+    Personal collection routes forward the validated
+    caller JWT to Player GET /api/v1/players/me/state to obtain the canonical playerId.
     Starter grants are triggered by Player after durable onboarding, never by a
     public player client.
 servers:
@@ -131,57 +132,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
-  /api/v1/team:
-    get:
-      operationId: getMyTeam
-      summary: Read the authenticated player's single saved ordered team
-      security:
-        - bearerJwt: []
-      responses:
-        '200':
-          description: The caller's team and current validation state.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Team' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/DependencyUnavailable' }
-    put:
-      operationId: saveMyTeam
-      summary: Save an ordered draft containing zero to three distinct owned species
-      description: >-
-        Species identifiers and their order come from the caller. Collection verifies each species is owned.
-        The first save uses expectedTeamVersion 0; later saves use the current version. Empty teams are saved
-        as invalid drafts with TEAM_EMPTY. One to three members are encounter-valid. A stale version returns 409.
-      security:
-        - bearerJwt: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [expectedTeamVersion, speciesIds]
-              properties:
-                expectedTeamVersion: { type: integer, minimum: 0 }
-                speciesIds:
-                  type: array
-                  minItems: 0
-                  maxItems: 3
-                  uniqueItems: true
-                  items: { type: string, format: uuid }
-      responses:
-        '200':
-          description: Saved team with updated version and ordered members.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Team' }
-        '400': { $ref: '#/components/responses/InvalidRequest' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/NotOwned' }
-        '503': { $ref: '#/components/responses/DependencyUnavailable' }
     patch:
       operationId: updateMyMonsterNickname
       summary: Change or clear the nickname; no other monster property is writable
@@ -207,6 +157,273 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/teams:
+    get:
+      operationId: listMyTeams
+      summary: List the authenticated player's saved teams
+      security:
+        - bearerJwt: []
+      responses:
+        '200':
+          description: The caller's teams in creation order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Team' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+    post:
+      operationId: createMyTeam
+      summary: Create a named team with ordered owned monster IDs
+      security:
+        - bearerJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, monsterIds]
+              properties:
+                name: { $ref: '#/components/schemas/TeamName' }
+                monsterIds: { $ref: '#/components/schemas/TeamMonsterIds' }
+      responses:
+        '201':
+          description: Created team.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/teams/{teamId}:
+    parameters:
+      - name: teamId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getMyTeam
+      summary: Read one of the caller's saved teams
+      security:
+        - bearerJwt: []
+      responses:
+        '200':
+          description: The caller-owned team.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+    put:
+      operationId: updateMyTeam
+      summary: Update the name, ordered monster IDs, or both
+      security:
+        - bearerJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                name: { $ref: '#/components/schemas/TeamName' }
+                monsterIds: { $ref: '#/components/schemas/TeamMonsterIds' }
+      responses:
+        '200':
+          description: Updated team.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+    delete:
+      operationId: deleteMyTeam
+      summary: Delete one of the caller's saved teams
+      security:
+        - bearerJwt: []
+      responses:
+        '204':
+          description: Team deleted.
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /internal/players/{playerId}/teams/{teamId}/snapshot:
+    get:
+      operationId: getCurrentTeamSnapshot
+      summary: Read the current validated team directly from Collection
+      description: Requires the Encounter service identity, matching signed player_id and collection:team-snapshot:read over HTTPS.
+      security:
+        - internalServiceJwt: []
+      parameters:
+        - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: teamId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Record this snapshot with the encounter.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [teamId, playerId, teamVersion, rulesVersion, members]
+                properties:
+                  teamId: { type: string, format: uuid }
+                  playerId: { type: string, format: uuid }
+                  teamVersion: { type: integer, format: int64 }
+                  rulesVersion: { type: string }
+                  members:
+                    type: array
+                    minItems: 1
+                    items: { $ref: '#/components/schemas/SnapshotMember' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Invalid team, size or current ownership.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+  /internal/players/{playerId}/monsters/grant:
+    post:
+      operationId: grantRewardMonster
+      summary: Grant an encounter reward once per player and key
+      description: Requires the Encounter service identity, matching signed player_id and collection:monster-grant:write over HTTPS. This legacy operation does not settle an encounter.
+      security:
+        - internalServiceJwt: []
+      parameters:
+        - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [speciesId, idempotencyKey]
+              properties:
+                speciesId: { type: string, format: uuid }
+                idempotencyKey: { type: string, minLength: 1, maxLength: 255, description: Nonblank key without control characters. }
+      responses:
+        '201':
+          description: New reward at Bond 1.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RewardReceipt' }
+        '200':
+          description: Exact replay of the original reward receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RewardReceipt' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Key already used for a different species or species already owned under another grant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+  /internal/v1/team-snapshots:
+    post:
+      operationId: admitEncounterTeam
+      summary: Freeze a validated, ordered team for an encounter
+      description: Requires Encounter with collection:team-snapshot:read and a signed player_id matching playerId.
+      security: [{ internalServiceJwt: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [playerId, teamId, encounterId, expectedTeamVersion, rulesVersion]
+              properties:
+                playerId: { type: string, format: uuid }
+                teamId: { type: string, format: uuid }
+                encounterId: { type: string, format: uuid }
+                expectedTeamVersion:
+                  oneOf:
+                    - { type: string, pattern: '^(0|[1-9][0-9]{0,18})$' }
+                    - { type: integer, format: int64, minimum: 0 }
+                rulesVersion: { type: string, minLength: 1 }
+      responses:
+        '201': { $ref: '#/components/responses/FrozenTeam' }
+        '200': { $ref: '#/components/responses/FrozenTeam' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Stale version, invalid team or conflicting encounter binding.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+  /internal/v1/encounter-captures/{encounterId}:
+    parameters:
+      - { name: encounterId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      operationId: settleEncounterCapture
+      summary: Settle one ordered Collection effect and record its immutable entitlement
+      description: Requires Encounter with collection:capture:write and matching signed player_id. Path and command encounter IDs must match.
+      security: [{ internalServiceJwt: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/CaptureCommand' }
+              unevaluatedProperties: false
+      responses:
+        '201': { $ref: '#/components/responses/CaptureResult' }
+        '200': { $ref: '#/components/responses/CaptureResult' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Retry SEQUENCE_GAP after earlier results settle. Changed bindings, policy mismatches and occupied sequences require review.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '422':
+          description: Unknown species.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+    get:
+      operationId: getCaptureReceipt
+      summary: Retrieve the original receipt for Standing verification or reconciliation
+      description: Requires collection:capture:read on the configured Player service or player-bound Encounter identity.
+      security: [{ internalServiceJwt: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/CaptureResult' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /internal/v1/players/{playerId}/starter-grant:
     put:
       operationId: grantFixedStarters
@@ -267,7 +484,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Player service identity with configured audiences, azp/sub and write scope; HTTPS required.
+      description: Keycloak client-credentials JWT with both Collection audiences, configured azp/sub and operation scope over HTTPS.
   parameters:
     SpeciesId:
       name: speciesId
@@ -275,8 +492,46 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    FrozenTeam:
+      description: Snapshot created on first admission (201) or replayed unchanged (200).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [snapshotId, playerId, encounterId, teamId, teamVersion, rulesVersion, contentVersion, collectionAppliedResultSeq, members]
+            properties:
+              snapshotId: { type: string, format: uuid }
+              playerId: { type: string, format: uuid }
+              encounterId: { type: string, format: uuid }
+              teamId: { type: string, format: uuid }
+              teamVersion: { type: string }
+              rulesVersion: { type: string }
+              contentVersion: { type: string }
+              collectionAppliedResultSeq: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+              members:
+                type: array
+                minItems: 1
+                items:
+                  type: object
+                  required: [position, monsterId, speciesId, speciesVersion, baseAttributes, bond, habitat, trait, rarity, entryVersion]
+                  properties:
+                    position: { type: integer, minimum: 1 }
+                    monsterId: { type: string, format: uuid }
+                    speciesId: { type: string, format: uuid }
+                    speciesVersion: { type: string }
+                    baseAttributes: { $ref: '#/components/schemas/Species/properties/baseAttributes' }
+                    bond: { type: integer, minimum: 1, maximum: 5 }
+                    habitat: { $ref: '#/components/schemas/Species/properties/habitat' }
+                    trait: { type: string, enum: [STEADFAST, MIRROR, SWAY_FORCE, SWAY_CUNNING, SWAY_EMPATHY, PACK, KEYSTONE] }
+                    rarity: { $ref: '#/components/schemas/Species/properties/rarity' }
+                    entryVersion: { type: string }
+    CaptureResult:
+      description: Immutable receipt created (201), replayed or retrieved (200).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CaptureReceipt' }
     InvalidRequest:
-      description: Malformed UUID, cursor, or limit.
+      description: Invalid request body, identifier or query parameter.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
@@ -286,12 +541,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
     NotFound:
-      description: Species or image is not available.
+      description: The requested resource was not found for this player or does not exist.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
     Forbidden:
-      description: Caller is not the configured Player service identity or lacks the grant scope.
+      description: Caller lacks the required identity, audience, transport or permission.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
@@ -300,17 +555,68 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
-    Conflict:
-      description: Team version is stale.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ApiError' }
-    NotOwned:
-      description: One or more species are not owned by this player.
+    TeamConflict:
+      description: The name is already in use, the team limit was reached, or the team changed during the write.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
   schemas:
+    CaptureCommand:
+      type: object
+      required: [playerId, encounterId, resultSeq, resultDigest, rulesVersion, policyDigest, outcome, tier, speciesId]
+      properties:
+        playerId: { type: string, format: uuid }
+        encounterId: { type: string, format: uuid }
+        resultSeq: { type: string, pattern: '^[1-9][0-9]{0,127}$' }
+        resultDigest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        rulesVersion: { type: string, minLength: 1, maxLength: 256 }
+        policyDigest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        outcome: { type: string, enum: [ACCORD, FLAWLESS_ACCORD, TRUCE, REBUFF] }
+        tier: { type: integer, minimum: 1, maximum: 3 }
+        speciesId: { type: string, format: uuid }
+    CaptureReceipt:
+      allOf:
+        - { $ref: '#/components/schemas/CaptureCommand' }
+        - type: object
+          required: [receiptId, decision, bondBefore, bondAfter, bonusEntitlement, collectionVersion, committedAt]
+          properties:
+            receiptId: { type: string, format: uuid }
+            decision: { type: string, enum: [NEW_SPECIES, DUPLICATE_BOND_INCREASE, MAX_BOND_DUPLICATE, NO_CAPTURE] }
+            bondBefore: { type: [integer, 'null'], minimum: 1, maximum: 5 }
+            bondAfter: { type: [integer, 'null'], minimum: 1, maximum: 5 }
+            collectionVersion: { type: string, format: uuid }
+            committedAt: { type: string, format: date-time }
+            bonusEntitlement:
+              type: object
+              additionalProperties: false
+              required: [entitlementId, kind, standingAmount]
+              properties:
+                entitlementId: { type: string, format: uuid }
+                kind: { type: string, enum: [NONE, MAX_BOND_DUPLICATE] }
+                standingAmount: { type: string, enum: ['0', '5'] }
+      unevaluatedProperties: false
+    SnapshotMember:
+      type: object
+      required: [position, monsterId, speciesId, speciesVersion, baseAttributes, bond, habitat, trait, rarity, entryVersion]
+      properties:
+        position: { type: integer, minimum: 1 }
+        monsterId: { type: string, format: uuid, description: Owned monster ID. }
+        speciesId: { type: string, format: uuid }
+        speciesVersion: { type: string }
+        baseAttributes: { $ref: '#/components/schemas/Species/properties/baseAttributes' }
+        bond: { type: integer, minimum: 1, maximum: 5 }
+        habitat: { $ref: '#/components/schemas/Species/properties/habitat' }
+        trait: { $ref: '#/components/schemas/Species/properties/trait' }
+        rarity: { $ref: '#/components/schemas/Species/properties/rarity' }
+        entryVersion: { type: integer, format: int64 }
+    RewardReceipt:
+      type: object
+      required: [playerId, monsterId, speciesId, idempotencyKey]
+      properties:
+        playerId: { type: string, format: uuid }
+        monsterId: { type: string, format: uuid }
+        speciesId: { type: string, format: uuid }
+        idempotencyKey: { type: string }
     Species:
       type: object
       additionalProperties: false
@@ -378,33 +684,32 @@ components:
               initialBond: { type: integer, const: 1 }
         collectionVersion: { type: string, format: uuid }
         committedAt: { type: string, format: date-time }
+    TeamName:
+      type: string
+      minLength: 1
+      description: A display name unique per player, ignoring case. The default maximum length is 80.
+    TeamMonsterIds:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      description: Ordered caller-owned monster IDs. The default maximum size is three.
+      items: { type: string, format: uuid }
     Team:
       type: object
       additionalProperties: false
-      required: [teamId, teamVersion, rulesVersion, valid, validationCodes, members, updatedAt]
+      required: [teamId, name, monsterIds, teamVersion, valid, validationCodes, rulesVersion, createdAt, updatedAt]
       properties:
         teamId: { type: string, format: uuid }
+        name: { $ref: '#/components/schemas/TeamName' }
+        monsterIds: { $ref: '#/components/schemas/TeamMonsterIds' }
         teamVersion: { type: integer, minimum: 0 }
-        rulesVersion: { type: string, minLength: 1 }
         valid: { type: boolean }
         validationCodes:
           type: array
           items: { type: string }
-        members:
-          type: array
-          maxItems: 3
-          items: { $ref: '#/components/schemas/TeamMember' }
+        rulesVersion: { type: string, minLength: 1 }
+        createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
-    TeamMember:
-      type: object
-      additionalProperties: false
-      required: [position, speciesId, nickname, bond, monster]
-      properties:
-        position: { type: integer, minimum: 1, maximum: 3 }
-        speciesId: { type: string, format: uuid }
-        nickname: { type: [string, 'null'], maxLength: 80 }
-        bond: { type: integer, minimum: 1, maximum: 5, readOnly: true }
-        monster: { $ref: '#/components/schemas/OwnedMonster' }
     ApiError:
       type: object
       additionalProperties: false

@@ -45,18 +45,7 @@
                      {
                          "key":  "starter_policy_digest",
                          "value":  "74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586"
-                     },
-                     {
-                         "key":  "owned_species_id",
-                         "value":  "10000000-0000-4000-8000-000000000001"
-                     },
-                     {
-                         "key":  "unowned_species_id",
-                         "value":  "10000000-0000-4000-8000-000000000099"
-                     },
-                     {
-                         "key":  "team_version",
-                         "value":  "0"
+
                      }
                  ],
     "item":  [
@@ -647,10 +636,10 @@
                      "item":  [
                                   {
                                       "request":  {
-                                                      "url":  "{{collection_base_url}}/api/v1/team",
-                                                      "method":  "PUT",
+                                                      "url":  "{{collection_base_url}}/api/v1/teams",
+                                                      "method":  "POST",
                                                       "body":  {
-                                                                   "raw":  "{\"expectedTeamVersion\":{{team_version}},\"speciesIds\":[\"{{owned_species_id}}\"]}",
+                                                                   "raw":  "{\"name\":\"Postman {{$guid}}\",\"monsterIds\":[\"{{monster_id}}\"]}",
                                                                    "mode":  "raw"
                                                                },
                                                       "header":  [
@@ -670,13 +659,13 @@
                                                                    "type":  "bearer"
                                                                }
                                                   },
-                                      "name":  "Save ordered owned team",
+                                      "name":  "Create ordered team",
                                       "event":  [
                                                     {
                                                         "script":  {
                                                                        "exec":  [
-                                                                                    "pm.test(\u0027returns saved team\u0027, () =\u003e pm.response.to.have.status(200));",
-                                                                                    "const t = pm.response.json(); pm.test(\u0027ordered team has versioned validation data\u0027, () =\u003e { pm.expect(t).to.have.all.keys(\u0027teamId\u0027,\u0027teamVersion\u0027,\u0027rulesVersion\u0027,\u0027valid\u0027,\u0027validationCodes\u0027,\u0027members\u0027,\u0027updatedAt\u0027); pm.expect(t.members[0].speciesId).to.eql(pm.environment.get(\u0027owned_species_id\u0027)); }); pm.environment.set(\u0027team_version\u0027, t.teamVersion);"
+                                                                                    "pm.test(\u0027returns saved team\u0027, () =\u003e pm.response.to.have.status(201));",
+                                                                                    "const t = pm.response.json(); pm.test(\u0027ordered team has versioned validation data\u0027, () =\u003e { pm.expect(t).to.have.all.keys(\u0027teamId\u0027,\u0027teamVersion\u0027,\u0027rulesVersion\u0027,\u0027valid\u0027,\u0027validationCodes\u0027,\u0027name\u0027,\u0027monsterIds\u0027,\u0027createdAt\u0027,\u0027updatedAt\u0027); pm.expect(t.monsterIds).to.eql([pm.variables.get(\u0027monster_id\u0027)]); }); pm.collectionVariables.set(\u0027saved_team_id\u0027, t.teamId); pm.collectionVariables.set(\u0027saved_team_name\u0027, t.name);"
                                                                                 ],
                                                                        "type":  "text/javascript"
                                                                    },
@@ -687,7 +676,7 @@
                                   {
                                       "request":  {
                                                       "method":  "GET",
-                                                      "url":  "{{collection_base_url}}/api/v1/team",
+                                                      "url":  "{{collection_base_url}}/api/v1/teams/{{saved_team_id}}",
                                                       "auth":  {
                                                                    "bearer":  [
                                                                                   {
@@ -705,7 +694,7 @@
                                                         "script":  {
                                                                        "exec":  [
                                                                                     "pm.test(\u0027returns caller team\u0027, () =\u003e pm.response.to.have.status(200));",
-                                                                                    "pm.test(\u0027preserves one ordered member\u0027, () =\u003e pm.expect(pm.response.json().members).to.have.length(1));"
+                                                                                    "pm.test(\u0027preserves one ordered member\u0027, () =\u003e pm.expect(pm.response.json().monsterIds).to.have.length(1));"
                                                                                 ],
                                                                        "type":  "text/javascript"
                                                                    },
@@ -715,10 +704,10 @@
                                   },
                                   {
                                       "request":  {
-                                                      "url":  "{{collection_base_url}}/api/v1/team",
-                                                      "method":  "PUT",
+                                                      "url":  "{{collection_base_url}}/api/v1/teams",
+                                                      "method":  "POST",
                                                       "body":  {
-                                                                   "raw":  "{\"expectedTeamVersion\":0,\"speciesIds\":[\"{{owned_species_id}}\"]}",
+                                                                   "raw":  "{\"name\":\"{{saved_team_name}}\",\"monsterIds\":[\"{{monster_id}}\"]}",
                                                                    "mode":  "raw"
                                                                },
                                                       "header":  [
@@ -738,12 +727,12 @@
                                                                    "type":  "bearer"
                                                                }
                                                   },
-                                      "name":  "Reject stale version",
+                                      "name":  "Reject duplicate team name",
                                       "event":  [
                                                     {
                                                         "script":  {
                                                                        "exec":  [
-                                                                                    "pm.test(\u0027rejects stale team version\u0027, () =\u003e pm.response.to.have.status(409));",
+                                                                                    "pm.test(\u0027rejects duplicate team name\u0027, () =\u003e pm.response.to.have.status(409));",
                                                                                     "pm.test(\u0027uses shared error schema\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027,\u0027message\u0027,\u0027retryable\u0027,\u0027correlationId\u0027));"
                                                                                 ],
                                                                        "type":  "text/javascript"
@@ -754,10 +743,10 @@
                                   },
                                   {
                                       "request":  {
-                                                      "url":  "{{collection_base_url}}/api/v1/team",
+                                                      "url":  "{{collection_base_url}}/api/v1/teams/{{saved_team_id}}",
                                                       "method":  "PUT",
                                                       "body":  {
-                                                                   "raw":  "{\"expectedTeamVersion\":{{team_version}},\"speciesIds\":[\"{{unowned_species_id}}\"]}",
+                                                                   "raw":  "{\"monsterIds\":[\"{{other_player_monster_id}}\"]}",
                                                                    "mode":  "raw"
                                                                },
                                                       "header":  [
@@ -777,12 +766,12 @@
                                                                    "type":  "bearer"
                                                                }
                                                   },
-                                      "name":  "Reject unowned species",
+                                      "name":  "Reject another player's monster",
                                       "event":  [
                                                     {
                                                         "script":  {
                                                                        "exec":  [
-                                                                                    "pm.test(\u0027rejects species not owned by caller\u0027, () =\u003e pm.response.to.have.status(422));",
+                                                                                    "pm.test(\u0027rejects monsters owned by another player\u0027, () =\u003e pm.response.to.have.status(403));",
                                                                                     "pm.test(\u0027uses shared error schema\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027,\u0027message\u0027,\u0027retryable\u0027,\u0027correlationId\u0027));"
                                                                                 ],
                                                                        "type":  "text/javascript"
@@ -794,7 +783,7 @@
                                   {
                                       "request":  {
                                                       "method":  "GET",
-                                                      "url":  "{{collection_base_url}}/api/v1/team",
+                                                      "url":  "{{collection_base_url}}/api/v1/teams",
                                                       "auth":  {
                                                                    "bearer":  [
                                                                                   {
@@ -813,6 +802,34 @@
                                                                        "exec":  [
                                                                                     "pm.test(\u0027rejects invalid JWT\u0027, () =\u003e pm.response.to.have.status(401));",
                                                                                     "pm.test(\u0027uses shared error schema\u0027, () =\u003e pm.expect(pm.response.json()).to.have.all.keys(\u0027code\u0027,\u0027message\u0027,\u0027retryable\u0027,\u0027correlationId\u0027));"
+                                                                                ],
+                                                                       "type":  "text/javascript"
+                                                                   },
+                                                        "listen":  "test"
+                                                    }
+                                                ]
+                                  },
+                                  {
+                                      "request":  {
+                                                      "method":  "DELETE",
+                                                      "url":  "{{collection_base_url}}/api/v1/teams/{{saved_team_id}}",
+                                                      "auth":  {
+                                                                   "bearer":  [
+                                                                                  {
+                                                                                      "key":  "token",
+                                                                                      "type":  "string",
+                                                                                      "value":  "{{collection_jwt}}"
+                                                                                  }
+                                                                              ],
+                                                                   "type":  "bearer"
+                                                               }
+                                                  },
+                                      "name":  "Delete created team",
+                                      "event":  [
+                                                    {
+                                                        "script":  {
+                                                                       "exec":  [
+                                                                                    "pm.test(\u0027deletes caller team\u0027, () =\u003e pm.response.to.have.status(204));"
                                                                                 ],
                                                                        "type":  "text/javascript"
                                                                    },

@@ -7,9 +7,9 @@ COPY src/ src/
 RUN ./mvnw -B -DskipTests package
 
 FROM eclipse-temurin:21.0.13.1_2-jre-alpine-3.24@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
-USER root
-RUN apk upgrade --no-cache \
-    && addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
+# Apply Alpine security fixes while the pinned Temurin image awaits a rebuild.
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client openssl libssl3 libcrypto3 sqlite-libs
+RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
 WORKDIR /app
 COPY --from=build --chown=10001:10001 /workspace/target/collection-service-0.0.1-SNAPSHOT.jar /app/collection-service.jar
 USER 10001:10001

@@ -6,6 +6,47 @@
 
 Collection validates the user JWT and forwards the same bearer token over pinned HTTPS to Player `GET /api/v1/players/me/state` to resolve the canonical UUID. Collection and team requests return 404 when Player has no existing state. Provision the account explicitly through Player before using those routes. The browser token's `aud` claim must include both `COLLECTION_OIDC_AUDIENCE` and `PLAYER_OIDC_AUDIENCE`. Each service validates its own audience. Catalogue reads only require the Collection audience.
 
+## Saved teams and encounter snapshots
+
+Players can save up to five teams with unique names; Collection has no active-team setting. Encounters choose a team by `teamId`. Create with `POST /api/v1/teams` and `{ "name": "Moon Guard", "monsterIds": ["<owned-monster-uuid>"] }`; list with `GET /api/v1/teams`, and use `GET`, `PUT`, or `DELETE /api/v1/teams/{teamId}` for caller-owned teams. A team contains one to the configured maximum of distinct owned monsters. The same owned monster may appear in different teams. Duplicate names return 409 (case-insensitive); reaching the per-player team limit also returns 409.
+
+Set `COLLECTION_TEAM_MAX_TEAMS` (default 5) and `COLLECTION_TEAM_MAX_MEMBERS` (default 3) to configure the limits. Team name length defaults to 80; the allowed character pattern is configured by `collection.team.name-pattern`.
+
+For admission, send the selected `teamId` and its version as decimal text to Encounter. Encounter requests `POST /internal/v1/team-snapshots` with `{ "encounterId": "<uuid>", "playerId": "<uuid>", "teamId": "<uuid>", "expectedTeamVersion": "3", "rulesVersion": "v1.0" }`. Collection checks ownership, team and rules versions, validity, size and membership. A missing or foreign team returns 404. Stale or invalid selections return 409.
+
+The first successful admission persists the members in position order, their stats and Bond, versions, a snapshot ID and the player's last settled result sequence in one repeatable-read transaction. Exact retries return that snapshot even after edits, deletion, Bond changes or restart. Reusing an encounter ID with different inputs returns 409.
+
+## Internal Encounter API
+
+Encounter calls Collection directly at `https://collection-service:8443`. The public gateway must allowlist public routes only, reject `/internal` and every descendant before forwarding, and never rewrite a public path to an internal route. Keep the service port private. Do not mount these operations under `/api/v1`, publish them in browser clients, or proxy them with gateway credentials.
+
+Use confidential Keycloak clients with service accounts enabled and browser and password flows disabled. Configure `COLLECTION_OIDC_ISSUER`, `COLLECTION_OIDC_JWK_SET_URI` and the JWKS leaf pin `COLLECTION_JWKS_TLS_CERTIFICATE_SHA256`. Require HTTPS and both `COLLECTION_OIDC_AUDIENCE` and a distinct `COLLECTION_OIDC_INTERNAL_AUDIENCE`. Missing caller settings deny access. Missing or invalid tokens return 401. Browser tokens and insufficient scopes return 403.
+
+- Set `COLLECTION_TEAM_SNAPSHOT_CALLER_AZP` and `COLLECTION_TEAM_SNAPSHOT_CALLER_SUB` to Encounter's client ID and exact service account subject. Each Encounter token must include the signed `player_id` of the acting player. A single token mounted at `ENCOUNTER_COLLECTION_TOKEN_FILE` can represent only one player at a time. Multi-player deployments need a credential provider that issues or selects a token for the authenticated player.
+- Set `COLLECTION_RECEIPT_CALLER_AZP` and `COLLECTION_RECEIPT_CALLER_SUB` to Player's verifier identity. Give it only `collection:capture:read` for these operations. It can fetch receipts by encounter ID without a player claim. If supplied, the claim must match the receipt.
+
+| Direct request | Required scope | Result |
+| --- | --- | --- |
+| `POST /internal/v1/team-snapshots` | `collection:team-snapshot:read` | 201 on admission and 200 on exact replay. |
+| `PUT /internal/v1/encounter-captures/{encounterId}` | `collection:capture:write` | 201 on settlement and 200 with the identical receipt on replay. |
+| `GET /internal/v1/encounter-captures/{encounterId}` | `collection:capture:read` | 200 with the stored receipt for Player or Encounter, 404 if absent. |
+| `GET /internal/players/{playerId}/teams/{teamId}/snapshot` | `collection:team-snapshot:read` | 200 with ordered members, team and rules versions. Missing or wrong-owner team returns 404. Invalid team, size or ownership returns 409. |
+| `POST /internal/players/{playerId}/monsters/grant` | `collection:monster-grant:write` | 201 on first grant and 200 with the identical receipt on replay. Unknown species returns 404. |
+
+Apply Flyway V9 and V10 before deployment. Align `COLLECTION_RULES_VERSION`, `COLLECTION_CONTENT_VERSION` and `COLLECTION_POLICY_DIGEST` with Encounter. See the [request and response schemas](../../docs/openapi/collection-service.yaml). Submit every committed result in player sequence order starting at "1", including Truce and Rebuff. On retryable 409 `SEQUENCE_GAP`, settle the missing results first. A changed command or reused sequence returns 409 `KEY_CONFLICT`.
+
+Collection commits the receipt, outbox entry and any ownership or Bond change together. An Accord or Flawless Accord creates an unowned species at Bond 1 or increases Bond by one up to 5. Only a duplicate already at 5 earns a 5 Standing entitlement. Player fetches the receipt and [verifies its digest](../../docs/player-service/reward-settlement.md) before applying Standing.
+
+The unversioned GET reads current team state. The legacy grant route has separate permissions and does not settle an encounter. Leave its scope unassigned for ordered settlement.
+
+Example grant body
+
+```json
+{"speciesId":"10000000-0000-4000-8000-000000000004","idempotencyKey":"encounter-42"}
+```
+
+Use the same nonblank key on retries (up to 255 characters, no control characters). The receipt contains `playerId`, `monsterId`, `speciesId` and `idempotencyKey`. A reward starts at Bond 1. Reusing the key for a different species or using a new key for an already owned species returns 409. Another player may use the same key. Apply Flyway V8 before deployment. It enforces unique reward keys per player while preserving shared references for the three starter monsters.
+
 ## Starter provisioning
 
 The starter allocation is a backend effect. Player should trigger it after Player has committed the caller's onboarding intent and Charter prerequisite. The frontend may request Player onboarding, but must never call the Collection grant endpoint.
@@ -19,6 +60,7 @@ Configure these values through deployment environment/secrets:
 - `COLLECTION_PLAYER_TOKEN_URI` — identity provider token endpoint.
 - `COLLECTION_PLAYER_CLIENT_ID` and secret `COLLECTION_PLAYER_CLIENT_SECRET` — Collection service client; the identity provider must issue both Player audiences and `player:onboarding:read`.
 - `COLLECTION_OIDC_INTERNAL_AUDIENCE`, `COLLECTION_STARTER_CALLER_AZP`, and `COLLECTION_STARTER_CALLER_SUB` — values matching the Player caller contract exactly.
+- `COLLECTION_TEAM_SNAPSHOT_CALLER_AZP` and `COLLECTION_TEAM_SNAPSHOT_CALLER_SUB` — values matching the Encounter snapshot caller identity exactly.
 - `COLLECTION_OIDC_ISSUER`, `COLLECTION_OIDC_JWK_SET_URI`, and `COLLECTION_OIDC_AUDIENCE` — Collection's public resource-server validation settings.
 
 Install trusted Player and identity-provider certificates in the runtime trust store. Never use a player token to call the Player onboarding source endpoint, and never put service credentials in source control.
@@ -44,7 +86,7 @@ Run with a distinct Collection runtime database user, not the bootstrap or migra
 
 ## Team API checks
 
-The Postman collection includes ordered-team save/read, stale-version, unowned-species, malformed-JWT and owner-isolation checks. Before running, provision a player with at least one species and configure `owned_species_id`, `unowned_species_id`, and the corresponding player/service tokens. Import the collection and use a verified local CA; do not enable Postman's �disable SSL certificate verification�. Run with Newman and an explicit CA bundle:
+The Postman collection creates, reads, and deletes a named team. It also checks duplicate names, foreign monster IDs, and malformed JWTs. Set `monster_id` to a monster owned by the authenticated player and `other_player_monster_id` to a monster owned by another player. Configure the player and service tokens and use a verified CA bundle with Newman:
 
 ```sh
 newman run docs/tests/collection-service/collection-service.postman_collection.json \
@@ -52,4 +94,4 @@ newman run docs/tests/collection-service/collection-service.postman_collection.j
   --env-var collection_base_url=https://collection-service:8443
 ```
 
-The team calls are stateful and should run in collection order: save the initial team, read it, then check stale and unowned writes.
+The team calls are stateful and should run in collection order: create the team, read it, check duplicate names and foreign monster IDs, then delete it.
