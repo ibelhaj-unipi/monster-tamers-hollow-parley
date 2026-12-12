@@ -41,7 +41,7 @@ describe('Gateway-only network access', () => {
       expect.arrayContaining([
         '/api/v1/species',
         '/api/v1/collection/me',
-        '/api/v1/teams/me',
+        '/api/v1/teams',
       ]),
     )
   })

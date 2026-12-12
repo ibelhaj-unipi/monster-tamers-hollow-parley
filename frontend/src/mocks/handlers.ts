@@ -160,6 +160,12 @@ export function createMockBackend(gatewayOrigin: string) {
       return ok({ onboardingId: player.onboardingId, status }, 202)
     }),
 
+    http.get(api('/teams'), ({ request }) => {
+      if (!isAuthenticated(request)) return unauthenticated()
+      if (!player.provisioned) return error(404, 'RESOURCE_NOT_FOUND', 'Not found.')
+      return ok({ items: [] })
+    }),
+
     // Anything else under the Gateway behaves like the real Gateway: uniform 404.
     http.all(`${gatewayOrigin}/*`, () => error(404, 'RESOURCE_NOT_FOUND', 'Not found.')),
   ]

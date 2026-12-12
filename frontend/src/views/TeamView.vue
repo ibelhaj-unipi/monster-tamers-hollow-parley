@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { ApiError } from '@/api/client'
-import type { CollectionEntry, PlayerState, Species, Team, TeamUpdate } from '@/api/types'
+import type { CollectionEntry, Species, Team, TeamUpdate } from '@/api/types'
 import ErrorNotice from '@/components/ErrorNotice.vue'
 import LoadingNotice from '@/components/LoadingNotice.vue'
 import { toApiError } from '@/composables/useAccount'
@@ -9,24 +9,25 @@ import { useServices } from '@/services'
 
 const { auth, collection, player } = useServices()
 const species = shallowRef<Species[]>([])
-const owned = shallowRef<Pick<CollectionEntry, 'speciesId' | 'bond'>[]>([])
+const owned = shallowRef<CollectionEntry[]>([])
 const team = shallowRef<Team | null>(null)
-const orderedSpeciesIds = ref<string[]>([])
-const selectedSpeciesId = ref('')
-const rulesVersion = ref<string | null>(null)
+const orderedMonsterIds = ref<string[]>([])
+const selectedMonsterId = ref('')
+const teams = shallowRef<Team[]>([])
+const selectedTeamId = ref('')
+const name = ref('')
 const loading = ref(false)
 const loaded = ref(false)
 const saving = ref(false)
 const error = shallowRef<ApiError | null>(null)
 const saveError = shallowRef<ApiError | null>(null)
-const versionError = shallowRef<ApiError | null>(null)
 
 const speciesById = computed(() => new Map(species.value.map((item) => [item.speciesId, item])))
-const availableSpecies = computed(() =>
-  owned.value.filter((entry) => !orderedSpeciesIds.value.includes(entry.speciesId)),
+const availableMonsters = computed(() =>
+  owned.value.filter((entry) => !orderedMonsterIds.value.includes(entry.monsterId)),
 )
 const canSave = computed(
-  () => loaded.value && !saving.value && rulesVersion.value !== null && orderedSpeciesIds.value.length <= 3,
+  () => loaded.value && !saving.value && name.value.trim().length > 0 && orderedMonsterIds.value.length > 0 && orderedMonsterIds.value.length <= 3,
 )
 
 onMounted(() => void load())
@@ -36,35 +37,17 @@ async function load(): Promise<void> {
   loaded.value = false
   error.value = null
   saveError.value = null
-  versionError.value = null
 
   try {
     await player.provisionProfile()
-    const [catalog, entries, savedTeam] = await Promise.all([
-      collection.listSpecies(),
-      collection.listSelfCollection(),
-      collection.getSelfTeam().catch((cause: unknown) => {
-        if (cause instanceof ApiError && cause.status === 404 && cause.code === 'RESOURCE_NOT_FOUND') return null
-        throw cause
-      }),
+    const [catalog, entries, savedTeams] = await Promise.all([
+      collection.listSpecies(), collection.listSelfCollection(), collection.listTeams(),
     ])
-
     species.value = catalog
     owned.value = entries
-    team.value = savedTeam
-    orderedSpeciesIds.value = [...(savedTeam?.orderedSpeciesIds ?? [])]
-    rulesVersion.value = savedTeam?.rulesVersion ?? null
+    teams.value = savedTeams
+    chooseTeam(savedTeams.find((item) => item.teamId === selectedTeamId.value)?.teamId ?? savedTeams[0]?.teamId ?? '')
     loaded.value = true
-
-    if (!savedTeam) {
-      try {
-        const state: PlayerState = await player.getState()
-        rulesVersion.value = state.rulesVersion ?? null
-      } catch (cause) {
-        versionError.value = toApiError(cause)
-        if (versionError.value.isUnauthenticated) await auth.signOut()
-      }
-    }
   } catch (cause) {
     error.value = toApiError(cause)
     if (error.value.isUnauthenticated) await auth.signOut()
@@ -73,51 +56,56 @@ async function load(): Promise<void> {
   }
 }
 
-function speciesName(id: string): string {
-  return speciesById.value.get(id)?.name ?? id
+function chooseTeam(id: string): void {
+  selectedTeamId.value = id
+  team.value = teams.value.find((item) => item.teamId === id) ?? null
+  name.value = team.value?.name ?? ''
+  orderedMonsterIds.value = [...(team.value?.monsterIds ?? [])]
+  saveError.value = null
 }
 
-function addSpecies(): void {
+function speciesName(monsterId: string): string {
+  const speciesId = owned.value.find((entry) => entry.monsterId === monsterId)?.speciesId
+  return speciesId ? speciesById.value.get(speciesId)?.name ?? speciesId : monsterId
+}
+
+function addMonster(): void {
   if (
-    !selectedSpeciesId.value ||
-    orderedSpeciesIds.value.length >= 3 ||
-    !availableSpecies.value.some((entry) => entry.speciesId === selectedSpeciesId.value)
+    !selectedMonsterId.value ||
+    orderedMonsterIds.value.length >= 3 ||
+    !availableMonsters.value.some((entry) => entry.monsterId === selectedMonsterId.value)
   ) {
     return
   }
-  orderedSpeciesIds.value.push(selectedSpeciesId.value)
-  selectedSpeciesId.value = ''
+  orderedMonsterIds.value.push(selectedMonsterId.value)
+  selectedMonsterId.value = ''
 }
 
-function moveSpecies(index: number, offset: -1 | 1): void {
+function moveMonster(index: number, offset: -1 | 1): void {
   const destination = index + offset
-  if (destination < 0 || destination >= orderedSpeciesIds.value.length) return
-  const next = [...orderedSpeciesIds.value]
+  if (destination < 0 || destination >= orderedMonsterIds.value.length) return
+  const next = [...orderedMonsterIds.value]
   const current = next[index]!
   next[index] = next[destination]!
   next[destination] = current
-  orderedSpeciesIds.value = next
+  orderedMonsterIds.value = next
 }
 
-function removeSpecies(index: number): void {
-  orderedSpeciesIds.value.splice(index, 1)
+function removeMonster(index: number): void {
+  orderedMonsterIds.value.splice(index, 1)
 }
 
 async function save(): Promise<void> {
-  if (!canSave.value || !rulesVersion.value) return
+  if (!canSave.value) return
   saving.value = true
   saveError.value = null
-  const update: TeamUpdate = {
-    expectedTeamVersion: team.value?.teamVersion ?? null,
-    orderedSpeciesIds: [...orderedSpeciesIds.value],
-    rulesVersion: rulesVersion.value,
-  }
-
+  const update: TeamUpdate = { name: name.value.trim(), monsterIds: [...orderedMonsterIds.value] }
   try {
-    const saved = await collection.replaceSelfTeam(update)
-    team.value = saved
-    rulesVersion.value = saved.rulesVersion
-    orderedSpeciesIds.value = [...saved.orderedSpeciesIds]
+    const saved = team.value
+      ? await collection.updateTeam(team.value.teamId, update)
+      : await collection.createTeam(update)
+    teams.value = [...teams.value.filter((item) => item.teamId !== saved.teamId), saved]
+    chooseTeam(saved.teamId)
   } catch (cause) {
     saveError.value = toApiError(cause)
     if (saveError.value.isUnauthenticated) await auth.signOut()
@@ -142,13 +130,18 @@ async function save(): Promise<void> {
       </p>
       <p v-else class="notice" role="status">No saved team yet.</p>
 
-      <ErrorNotice v-if="versionError" :error="versionError" @retry="load" />
-      <p v-else-if="!rulesVersion" class="notice" role="status">
-        Saving a new team is pending until Player provides the current rules version.
-      </p>
+      <div class="actions">
+        <label for="saved-team">Saved team</label>
+        <select id="saved-team" :value="selectedTeamId" :disabled="saving" @change="chooseTeam(($event.target as HTMLSelectElement).value)">
+          <option value="">New team</option>
+          <option v-for="item in teams" :key="item.teamId" :value="item.teamId">{{ item.name }}</option>
+        </select>
+        <label for="team-name">Team name</label>
+        <input id="team-name" v-model="name" maxlength="80" :disabled="saving">
+      </div>
 
       <ol class="team-list">
-        <li v-for="(id, index) in orderedSpeciesIds" :key="id" class="team-list__item">
+        <li v-for="(id, index) in orderedMonsterIds" :key="id" class="team-list__item">
           <span>
             <strong v-if="index === 0">Lead · </strong>{{ speciesName(id) }}
           </span>
@@ -156,26 +149,27 @@ async function save(): Promise<void> {
             <button
               type="button"
               class="button button--small button--secondary"
-              :disabled="index === 0"
+              :disabled="saving || index === 0"
               :aria-label="`Move ${speciesName(id)} earlier`"
-              @click="moveSpecies(index, -1)"
+              @click="moveMonster(index, -1)"
             >
               Move up
             </button>
             <button
               type="button"
               class="button button--small button--secondary"
-              :disabled="index === orderedSpeciesIds.length - 1"
+              :disabled="saving || index === orderedMonsterIds.length - 1"
               :aria-label="`Move ${speciesName(id)} later`"
-              @click="moveSpecies(index, 1)"
+              @click="moveMonster(index, 1)"
             >
               Move down
             </button>
             <button
               type="button"
               class="button button--small button--secondary"
+              :disabled="saving"
               :aria-label="`Remove ${speciesName(id)}`"
-              @click="removeSpecies(index)"
+              @click="removeMonster(index)"
             >
               Remove
             </button>
@@ -183,28 +177,28 @@ async function save(): Promise<void> {
         </li>
       </ol>
 
-      <p v-if="orderedSpeciesIds.length === 0" class="hint">No species are assigned to this team.</p>
+      <p v-if="orderedMonsterIds.length === 0" class="hint">No species are assigned to this team.</p>
 
-      <form class="actions" @submit.prevent="addSpecies">
+      <form class="actions" @submit.prevent="addMonster">
         <label for="team-species">Add an owned species</label>
-        <select id="team-species" v-model="selectedSpeciesId" :disabled="availableSpecies.length === 0 || orderedSpeciesIds.length >= 3">
+        <select id="team-species" v-model="selectedMonsterId" :disabled="saving || availableMonsters.length === 0 || orderedMonsterIds.length >= 3">
           <option value="">Choose a species</option>
-          <option v-for="entry in availableSpecies" :key="entry.speciesId" :value="entry.speciesId">
-            {{ speciesName(entry.speciesId) }}
+          <option v-for="entry in availableMonsters" :key="entry.monsterId" :value="entry.monsterId">
+            {{ speciesName(entry.monsterId) }}
           </option>
         </select>
         <button
           type="submit"
           class="button button--secondary"
-          :disabled="!selectedSpeciesId || orderedSpeciesIds.length >= 3"
+          :disabled="saving || !selectedMonsterId || orderedMonsterIds.length >= 3"
         >
           Add
         </button>
       </form>
 
-      <ErrorNotice v-if="saveError" :error="saveError" @retry="save" />
+      <ErrorNotice v-if="saveError" :error="saveError" @retry="load" />
       <button
-        v-if="saveError?.code === 'VERSION_CONFLICT'"
+        v-if="saveError?.status === 409"
         type="button"
         class="button button--secondary"
         @click="load"

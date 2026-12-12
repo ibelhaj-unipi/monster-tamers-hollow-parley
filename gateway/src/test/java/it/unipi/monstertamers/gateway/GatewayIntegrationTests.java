@@ -105,11 +105,30 @@ class GatewayIntegrationTests {
             .expectStatus().isOk();
         assertThat(COLLECTION_REQUEST.get().uri()).isEqualTo("/api/v1/collection?limit=100");
 
-        client.get().uri("/api/v1/teams/me")
+        client.get().uri("/api/v1/teams")
             .headers(headers -> headers.setBearerAuth(token(AUDIENCE, AUTHORIZED_PARTY)))
             .exchange()
             .expectStatus().isOk();
-        assertThat(COLLECTION_REQUEST.get().uri()).isEqualTo("/api/v1/team");
+        assertThat(COLLECTION_REQUEST.get().uri()).isEqualTo("/api/v1/teams");
+    }
+
+    @Test
+    void forwardsNamedTeamMethodsWithoutRewritingOrExposingInternalRoutes() throws Exception {
+        String id = "28c11e3d-96c9-4ad9-848b-4b931e017204";
+        for (String method : new String[] {"GET", "POST", "PUT", "DELETE"}) {
+            String path = method.equals("POST") ? "/api/v1/teams" : "/api/v1/teams/" + id;
+            client.method(org.springframework.http.HttpMethod.valueOf(method)).uri(path)
+                .headers(headers -> headers.setBearerAuth(token(AUDIENCE, AUTHORIZED_PARTY)))
+                .exchange().expectStatus().isOk();
+            assertThat(COLLECTION_REQUEST.get().method()).isEqualTo(method);
+            assertThat(COLLECTION_REQUEST.get().uri()).isEqualTo(path);
+        }
+        COLLECTION_REQUEST.set(null);
+        client.get().uri("/api/v1/teams/" + id).exchange().expectStatus().isUnauthorized();
+        client.get().uri("/internal/players/" + id + "/teams/" + id + "/snapshot")
+            .headers(headers -> headers.setBearerAuth(token(AUDIENCE, AUTHORIZED_PARTY)))
+            .exchange().expectStatus().isNotFound();
+        assertThat(COLLECTION_REQUEST.get()).isNull();
     }
 
     @Test
