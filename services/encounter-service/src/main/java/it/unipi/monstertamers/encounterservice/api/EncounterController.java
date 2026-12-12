@@ -26,7 +26,7 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class EncounterController {
 
-	private static final Set<String> FIELDS = Set.of("sightingId", "expectedSightingVersion", "expectedTeamVersion",
+	private static final Set<String> FIELDS = Set.of("sightingId", "expectedSightingVersion", "teamId", "expectedTeamVersion",
 			"rulesVersion");
 
 	private final IdentityService identity;
@@ -45,7 +45,7 @@ public class EncounterController {
 			@RequestHeader("Idempotency-Key") String key, @RequestBody String body, HttpServletRequest request) {
 		RequestParser parser = RequestParser.parse(body, FIELDS);
 		var command = new EncounterService.AdmitRequest(parser.uuid("sightingId"),
-				parser.integer("expectedSightingVersion"), parser.string("expectedTeamVersion"),
+				parser.integer("expectedSightingVersion"), parser.uuid("teamId"), parser.string("expectedTeamVersion"),
 				parser.string("rulesVersion"));
 		var player = identity.resolve(jwt.getIssuer().toString(), jwt.getSubject(), request.getHeader("Authorization"));
 		OperationView operation = encounters.admit(player, key, command);

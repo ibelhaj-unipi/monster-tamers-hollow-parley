@@ -82,9 +82,9 @@ Exact selection replay returns the existing choice; a different later choice con
 
 Rank uses committed Player Standing; pending rewards do not predict an unlock. Optional GREEN affiliation choice US-08 and improvement US-13 are selected group scope and need their criteria/tests; they are not professor-prescribed numerical features.
 
-## 4. One saved team, traits and exact calculation order
+## 4. Saved teams, traits and exact calculation order
 
-There is **one saved ordered team** containing zero to three unique owned species. Zero is an invalid preparation draft; an encounter requires **one to three** members. The first is Lead. Collection validates count, distinctness, ownership and version; a separate Lead field cannot disagree with order. Team edits affect future snapshots only.
+Players may save up to five named, ordered teams; team names are unique per player. There is no active-team setting: each encounter references a `teamId`. A team contains one to three distinct owned monsters. The same owned monster may appear in several teams, but only once in each team. The first member is Lead. Collection validates count, distinctness, ownership and version when teams are written, and rechecks size and current ownership while creating a snapshot. Team edits affect future snapshots only.
 
 For each axis, a Lead contributes `floor(1.5 × baseAttribute)`; a non-Lead contributes its normal base attribute. Each member then adds `floor((Bond - 1) / 2)` to **each** axis. Bond bonus is never multiplied by Lead weighting. Bonds 1/2 give 0, 3/4 give 1, 5 gives 2.
 
@@ -237,9 +237,9 @@ POST mutations require `Idempotency-Key`; immutable settlement PUTs use player/e
 
 ### 8.2 Species-unlock shapes
 
-`Species` = `{speciesId,speciesVersion,name,imageUrl,baseAttributes,habitat,trait,rarity}`. `CollectionEntry` = `{speciesId,speciesVersion,bond,entryVersion}`. Unique(player,species) replaces all earlier owned-instance models. The saved `Team` = `{teamVersion,orderedSpeciesIds,valid,validationCodes,rulesVersion}`; it is addressed by `/me`, never a user-selected team count.
+`Species` = `{speciesId,speciesVersion,name,imageUrl,baseAttributes,habitat,trait,rarity}`. `CollectionEntry` = `{speciesId,speciesVersion,bond,entryVersion}`. Collection stores one ownership entry per player and species. The saved `Team` includes `teamId`, `name`, ordered `monsterIds`, `teamVersion`, `valid`, `validationCodes`, and `rulesVersion`.
 
-`TeamSnapshot` = `{snapshotId,encounterId,playerId,teamVersion,rulesVersion,contentVersion,collectionAppliedResultSeq,members}` with ordered members `{speciesId,speciesVersion,baseAttributes,bond,habitat,trait,rarity,entryVersion}`. `PlayerSnapshot` = `{snapshotId,encounterId,playerId,tier,charter,charterVersion,standing,rank,progressionVersion,playerAppliedResultSeq,rulesVersion}`. Both freeze actual committed owner state; applied sequence positions need not match while prior effects are pending.
+`TeamSnapshot` = `{encounterId,teamId,playerId,teamVersion,rulesVersion,members}` with ordered members `{position,monsterId,speciesId,speciesVersion,baseAttributes,bond,habitat,trait,rarity,entryVersion}`. Collection returns this snapshot from committed state. Encounter stores the accepted copy. The proposed settlement protocol adds a snapshot identifier, content version, and Collection's applied result sequence. `PlayerSnapshot` = `{snapshotId,encounterId,playerId,tier,charter,charterVersion,standing,rank,progressionVersion,playerAppliedResultSeq,rulesVersion}`. Applied sequence positions need not match while prior effects are pending.
 
 `Result` = `{playerId,encounterId,resultSeq,rulesVersion,contentVersion,policyDigest,resultDigest,sightingSnapshot,teamSnapshot,playerSnapshot,calculationTrace,rawMet,met,outcome,recordedAt,effectsStatus}`. The trace stores every §4.2 stage, wild draws/jitter, base/final demand and Steadfast choice. Outcome is ACCORD/FLAWLESS_ACCORD/TRUCE/REBUFF; effectsStatus is PENDING/RECONCILED/REQUIRES_REVIEW. Immutable result fields do not change when the receipt-derived status projection advances. `resultDigest` covers the canonical immutable fact fields including policyDigest, snapshots, trace and outcome; it excludes its own digest field, mutable effectsStatus and later receipt projections. The canonicalization/hash implementation is an engineering choice, never a change to the bound facts.
 
@@ -253,13 +253,15 @@ POST mutations require `Idempotency-Key`; immutable settlement PUTs use player/e
 | Collection / Player service | `PUT /internal/v1/players/{playerId}/starter-grant` | `{grantId,rulesVersion,starterPolicyDigest}`; 201 starter receipt, replay200; exactly three configured starters at Bond1 once per player |
 | Collection / authenticated player | `GET /api/v1/species`, `GET /api/v1/species/{speciesId}` | 200 list/Species; ten configured definitions and distinct image references |
 | Collection / authenticated player | `GET /api/v1/collection/me` | 200 list of CollectionEntry; one entry/species |
-| Collection / authenticated player | `GET /api/v1/teams/me` | 200 Team including validity/reasons |
-| Collection / authenticated player | `PUT /api/v1/teams/me` | `{expectedTeamVersion,orderedSpeciesIds,rulesVersion}`; null version for initial draft, otherwise current;200 Team; identical transition replays, changed stale update409 |
-| Collection / Encounter service | `POST /internal/v1/team-snapshots` | `{encounterId,playerId,expectedTeamVersion,rulesVersion}` + key;201 snapshot/replay200; atomic local ownership/validity/version check |
+| Collection / authenticated player | `POST /api/v1/teams` | `{name,monsterIds}`; 201 named team;409 duplicate name or max five saved teams |
+| Collection / authenticated player | `GET /api/v1/teams`, `GET /api/v1/teams/{teamId}` | 200 caller-owned team list/detail |
+| Collection / authenticated player | `PUT /api/v1/teams/{teamId}` | Replace name and/or ordered `monsterIds`; 200 updated team;409 duplicate name or stale write |
+| Collection / authenticated player | `DELETE /api/v1/teams/{teamId}` | 204 deleted caller-owned team |
+| Collection / Encounter service | `POST /internal/v1/team-snapshots` | `{encounterId,playerId,teamId,expectedTeamVersion,rulesVersion}`;201 snapshot;409 stale/invalid team or current ownership mismatch |
 | Player / Encounter service | `POST /internal/v1/player-snapshots` | `{encounterId,playerId,tier,rulesVersion}` + key;201 snapshot/replay200; require completed onboarding/Charter and chosen-tier eligibility against committed state |
 | Encounter / authenticated player | `GET /api/v1/sightings/me` | 200 `{sightingId,sightingVersion,speciesId,tier,rulesVersion}` or404 none; never generate on GET |
 | Encounter / authenticated player | `POST /api/v1/sightings/me` | `{tier,rulesVersion}` + key;201 persisted sighting or200 existing open; no reroll; tier must be unlocked by committed Rank |
-| Encounter / authenticated player | `POST /api/v1/encounters` | `{sightingId,expectedSightingVersion,expectedTeamVersion,rulesVersion}` + key;202 `{operationId,status,encounterId,rejectionCode}`, Location operation route; no stats/results/reward inputs |
+| Encounter / authenticated player | `POST /api/v1/encounters` | `{sightingId,expectedSightingVersion,teamId,expectedTeamVersion,rulesVersion}` + key;202 `{operationId,status,encounterId,rejectionCode}`, Location operation route; no stats/results/reward inputs |
 | Encounter / authenticated player | `GET /api/v1/encounter-operations/{operationId}` | 200 operation; ADMISSION_PENDING/ADMISSION_REJECTED/RESOLVING/RESULT_RECORDED/RECONCILED/REQUIRES_REVIEW; gameplay gate releases at RESULT_RECORDED |
 | Encounter / authenticated player | `GET /api/v1/encounters`, `GET /api/v1/encounters/{encounterId}` | 200 history list/detail with immutable result/snapshots and settlement status |
 | Collection / Encounter service | `PUT /internal/v1/encounter-captures/{encounterId}` | CaptureCommand below;201 CollectionReceipt/replay200; bound resultSeq enforces ordered actual capture decisions |
@@ -384,7 +386,7 @@ Every prior question/alternative remains in the unchanged original draft. The ac
 | D12 | **Changed:** species unlock, unique(player,species), no instances |
 | D13 | Bond1–5; duplicate+1 capped; bonus floor formula; old deferral superseded |
 | D14 | One-to-three distinct owned species; first Lead |
-| D15 | **Resolved:** one saved ordered team0–3; empty invalid for encounter |
+| D15 | **Resolved:** up to five named saved teams per player; no active-team concept; encounters select `teamId`; each team has one to three distinct owned monsters |
 | D16 | Immutable actual committed snapshots; later edits affect future only |
 | D17 | Three tiers80/100/130, unlocked by Rank, lower tiers retained; exact rarity table |
 | D18 | One backend result; gameplay gate releases at result commit, not settlement |
@@ -403,11 +405,11 @@ Every prior question/alternative remains in the unchanged original draft. The ac
 | D31 | Durable authenticated REST retry/fetch and local outbox/intents; no synchronous callback dependency |
 | D32 | Result complete independent of reward pending; ordered settlement and visible repair state |
 | D33 | Scoped service identities and canonical player/result binding |
-| D34 | Species-ID/single-team DTOs; checked numeric transport and configured operational bounds |
+| D34 | Team-ID multi-team DTOs; checked numeric transport and configured team-count/size bounds |
 | D35 | Tested state+ledger+sequence/rules backups and independent-restore repair |
 | D36 | No release/trading/PvP/deletion gameplay; revocation/retention engineering policy |
 
-In particular, a generic EffectCommand derived independently at each recipient cannot decide the actual maximum-Bond duplicate bonus. Earlier owned-instance/multiple-team choices, unspecified Flawless/rank boundaries and “hold gameplay until rewards settle” are superseded. New gameplay uses committed state while ordered effects may lag; this is explicit, not accidental cross-service inconsistency.
+In particular, a generic EffectCommand derived independently at each recipient cannot decide the actual maximum-Bond duplicate bonus. Earlier single-team and owned-instance choices, unspecified Flawless/rank boundaries and “hold gameplay until rewards settle” are superseded. New gameplay uses committed state while ordered effects may lag; this is explicit, not accidental cross-service inconsistency.
 
 ## 12. Remaining engineering-only decisions and team checklist
 

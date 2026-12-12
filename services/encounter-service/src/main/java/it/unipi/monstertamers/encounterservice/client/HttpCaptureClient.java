@@ -6,7 +6,7 @@ import it.unipi.monstertamers.encounterservice.EncounterProperties;
 import it.unipi.monstertamers.encounterservice.Json;
 import tools.jackson.databind.JsonNode;
 
-/** Client for Collection's proposed PUT /internal/v1/encounter-captures/{encounterId} (not implemented upstream yet). */
+/** Client for Collection's ordered capture settlement. */
 @Component
 public class HttpCaptureClient implements CapturePort {
 

@@ -287,7 +287,7 @@ components:
           type: string
     EncounterRequest:
       type: object
-      required: [sightingId, expectedSightingVersion, expectedTeamVersion, rulesVersion]
+      required: [sightingId, expectedSightingVersion, teamId, expectedTeamVersion, rulesVersion]
       additionalProperties: false
       properties:
         sightingId:
@@ -296,8 +296,10 @@ components:
         expectedSightingVersion:
           type: integer
           minimum: 1
+        teamId: { type: string, format: uuid }
         expectedTeamVersion:
           type: string
+          description: The selected Collection team's version as decimal text.
         rulesVersion:
           type: string
           const: v1.0

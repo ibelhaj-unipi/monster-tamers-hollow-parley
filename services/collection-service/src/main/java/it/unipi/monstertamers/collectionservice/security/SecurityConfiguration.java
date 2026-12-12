@@ -21,6 +21,9 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 
 import java.time.Clock;
 import java.net.URI;
@@ -45,8 +48,14 @@ public class SecurityConfiguration {
 			@Value("${collection.security.internal-audience:}") String internalAudience,
 			@Value("${collection.security.starter-enabled:false}") boolean starterEnabled,
 			@Value("${collection.security.starter-caller-azp:}") String expectedAzp,
-			@Value("${collection.security.starter-caller-sub:}") String expectedSubject) throws Exception {
+			@Value("${collection.security.starter-caller-sub:}") String expectedSubject,
+			@Value("${collection.security.receipt-caller-azp:}") String receiptAzp,
+			@Value("${collection.security.receipt-caller-sub:}") String receiptSubject,
+			@Value("${collection.security.team-snapshot-caller-azp:}") String snapshotCallerAzp,
+			@Value("${collection.security.team-snapshot-caller-sub:}") String snapshotCallerSubject) throws Exception {
 		var authenticationConverter = new JwtAuthenticationConverter();
+		var snapshotAccess = serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
+				snapshotCallerSubject, "collection:team-snapshot:read");
 		AuthenticationEntryPoint apiAuthenticationEntryPoint = (request, response, exception) -> errors.write(request,
 				response, org.springframework.http.HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication required.");
 		return http
@@ -76,6 +85,22 @@ public class SecurityConfiguration {
 										.anyMatch(authority -> authority.getAuthority().equals("SCOPE_collection:starter-grant:write"));
 							return new AuthorizationDecision(allowed);
 						})
+						.requestMatchers(HttpMethod.POST, "/internal/v1/team-snapshots")
+						.access(snapshotAccess)
+						.requestMatchers(HttpMethod.GET, "/internal/players/*/teams/*/snapshot")
+						.access(snapshotAccess)
+						.requestMatchers(HttpMethod.POST, "/internal/players/*/monsters/grant")
+						.access(serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
+								snapshotCallerSubject, "collection:monster-grant:write"))
+						.requestMatchers(HttpMethod.PUT, "/internal/v1/encounter-captures/*")
+						.access(serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
+								snapshotCallerSubject, "collection:capture:write"))
+						.requestMatchers(HttpMethod.GET, "/internal/v1/encounter-captures/*")
+						.access(AuthorizationManagers.anyOf(
+								serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
+										snapshotCallerSubject, "collection:capture:read"),
+								serviceAccess(publicAudience, internalAudience, receiptAzp,
+										receiptSubject, "collection:capture:read")))
 						.requestMatchers("/internal/**", "/api/v1/internal/**").denyAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(exceptions -> exceptions
@@ -91,6 +116,24 @@ public class SecurityConfiguration {
 							return authenticationConverter.convert(token);
 						})))
 				.build();
+	}
+
+	private static AuthorizationManager<RequestAuthorizationContext> serviceAccess(
+			String publicAudience, String internalAudience, String azp, String subject, String scope) {
+		return (authentication, context) -> {
+			if (!(authentication.get() instanceof JwtAuthenticationToken caller)) {
+				return new AuthorizationDecision(false);
+			}
+			Jwt token = caller.getToken();
+			var audiences = token.getAudience();
+			return new AuthorizationDecision(context.getRequest().isSecure()
+					&& !publicAudience.isBlank() && !internalAudience.isBlank()
+					&& !internalAudience.equals(publicAudience)
+					&& audiences != null && audiences.contains(publicAudience) && audiences.contains(internalAudience)
+					&& !azp.isBlank() && azp.equals(token.getClaimAsString("azp"))
+					&& !subject.isBlank() && subject.equals(token.getSubject())
+					&& caller.getAuthorities().stream().anyMatch(a -> ("SCOPE_" + scope).equals(a.getAuthority())));
+		};
 	}
 
 	static boolean hasExactStarterScope(Jwt token) {
