@@ -190,6 +190,7 @@ class EncounterControllerTests {
 	// --- encounters --------------------------------------------------------------------------------------------
 
 	private static final String ADMIT_BODY = "{\"sightingId\":\"00000000-0000-4000-8000-000000000001\","
+			+ "\"teamId\":\"00000000-0000-4000-8000-000000000002\","
 			+ "\"expectedSightingVersion\":1,\"expectedTeamVersion\":\"team-v1\",\"rulesVersion\":\"v1.0\"}";
 
 	@Test
@@ -205,7 +206,8 @@ class EncounterControllerTests {
 			.andExpect(jsonPath("$.encounterId").value(ENCOUNTER_ID.toString()))
 			.andExpect(jsonPath("$.rejectionCode").doesNotExist());
 		verify(encounters).admit(any(), eq("admit"), eq(new EncounterService.AdmitRequest(
-				UUID.fromString("00000000-0000-4000-8000-000000000001"), 1, "team-v1", "v1.0")));
+				UUID.fromString("00000000-0000-4000-8000-000000000001"), 1,
+				UUID.fromString("00000000-0000-4000-8000-000000000002"), "team-v1", "v1.0")));
 	}
 
 	@Test

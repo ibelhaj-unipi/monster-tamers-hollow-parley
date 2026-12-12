@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.AUDIENCES;
 import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.CLIENT;
-import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.ISSUER;
 import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.READ;
 import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.SUBJECT;
 import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.WRITE;
@@ -22,12 +21,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
@@ -37,15 +32,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
 import it.unipi.monstertamers.collectionservice.persistence.ObtainedSource;
 import it.unipi.monstertamers.collectionservice.persistence.OwnedMonster;
@@ -64,39 +53,9 @@ import it.unipi.monstertamers.collectionservice.collection.StarterGrantService;
 import it.unipi.monstertamers.collectionservice.collection.TeamService;
 import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptRepository;
 
-@SpringBootTest
-@AutoConfigureMockMvc
-@Testcontainers
-class CollectionRepositoryConstraintTests {
+class CollectionRepositoryConstraintTests extends CollectionDatabaseTest {
 	private static final String SNAPSHOT = "/internal/players/{playerId}/teams/{teamId}/snapshot";
 	private static final String GRANT = "/internal/players/{playerId}/monsters/grant";
-	private static EncounterTestIssuer issuer;
-
-	@BeforeAll
-	static void startIssuer() throws Exception {
-		issuer = new EncounterTestIssuer();
-	}
-
-	@AfterAll
-	static void stopIssuer() {
-		if (issuer != null) issuer.close();
-	}
-
-	private static final String POSTGRES_IMAGE =
-			"postgres:16.10-alpine3.22@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297";
-	private static final String MIGRATION_USER = "collection_migrator";
-	private static final String MIGRATION_PASSWORD = "migration-test-password";
-	private static final String RUNTIME_USER = "collection_runtime";
-	private static final String RUNTIME_PASSWORD = "runtime-test-password";
-
-	@Container
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
-			DockerImageName.parse(POSTGRES_IMAGE).asCompatibleSubstituteFor("postgres"))
-			.withDatabaseName("collection_db")
-			.withUsername("collection_bootstrap")
-			.withPassword("bootstrap-test-password")
-			.withInitScript("db/init-collection-roles.sql");
-
 	@Autowired
 	private SpeciesRepository speciesRepository;
 
@@ -129,33 +88,6 @@ class CollectionRepositoryConstraintTests {
 
 	@MockitoBean
 	private OnboardingSourceClient onboardingSourceClient;
-
-	@DynamicPropertySource
-	static void configureRuntime(DynamicPropertyRegistry registry) {
-		registry.add("COLLECTION_OIDC_ISSUER", () -> ISSUER);
-		registry.add("COLLECTION_OIDC_JWK_SET_URI", () -> issuer.jwksUri());
-		registry.add("COLLECTION_TEAM_SNAPSHOT_CALLER_AZP", () -> CLIENT);
-		registry.add("COLLECTION_TEAM_SNAPSHOT_CALLER_SUB", () -> SUBJECT);
-		registry.add("COLLECTION_OIDC_AUDIENCE", () -> "collection-service-test");
-		registry.add("collection.security.internal-audience", () -> "service-internal-test");
-		registry.add("collection.security.starter-caller-azp", () -> "player-service-test");
-		registry.add("collection.security.starter-enabled", () -> true);
-		registry.add("collection.security.jwks-certificate-sha256", () -> "a".repeat(64));
-		registry.add("collection.player.tls.certificate-sha256", () -> "b".repeat(64));
-		registry.add("collection.player.tls.identity-certificate-sha256", () -> "c".repeat(64));
-		registry.add("collection.security.starter-caller-sub", () -> "service-account-player-test");
-		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-		registry.add("spring.datasource.username", () -> RUNTIME_USER);
-		registry.add("spring.datasource.password", () -> RUNTIME_PASSWORD);
-		registry.add("spring.flyway.enabled", () -> "true");
-		registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
-		registry.add("spring.flyway.user", () -> MIGRATION_USER);
-		registry.add("spring.flyway.password", () -> MIGRATION_PASSWORD);
-		registry.add("spring.flyway.default-schema", () -> "collection_service");
-		registry.add("spring.flyway.schemas", () -> "collection_service");
-		registry.add("spring.flyway.placeholders.runtime-role", () -> RUNTIME_USER);
-		registry.add("collection.team.max-teams", () -> 5);
-	}
 
 	@Test
 	void missingPlayerOnboardingSourceIsForbiddenThroughProviderAndPersistsNothing() throws Exception {
@@ -400,8 +332,8 @@ class CollectionRepositoryConstraintTests {
 	}
 
 	@Test
-	void rejectsCorrectEncounterClaimsSignedWithAnUntrustedKey() throws Exception {
-		try (var untrusted = new EncounterTestIssuer()) {
+	void rejectsCorrectEncounterClaimsSignedWithAnUntrustedKey(@org.junit.jupiter.api.io.TempDir java.nio.file.Path other) throws Exception {
+		try (var untrusted = new EncounterTestIssuer(other)) {
 			mockMvc.perform(get(SNAPSHOT, UUID.randomUUID(), UUID.randomUUID()).secure(true)
 						.header("Authorization", untrusted.encounter(READ)))
 					.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
@@ -442,7 +374,7 @@ class CollectionRepositoryConstraintTests {
 		var first = saveOwned(owned(player, species, null));
 		var second = saveOwned(owned(player, quillwick(), null));
 		var team = teamService.create(player, "Moon Guard", List.of(first.getId(), second.getId()));
-		String token = issuer.encounter(READ);
+		String token = issuer.acting(READ, player);
 		mockMvc.perform(get(SNAPSHOT, player, team.teamId()).secure(true).header("Authorization", token))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.playerId").value(player.toString()))
@@ -455,7 +387,10 @@ class CollectionRepositoryConstraintTests {
 				.andExpect(jsonPath("$.members[0].baseAttributes.empathy").value(4))
 				.andExpect(jsonPath("$.members[0].bond").value(1))
 				.andExpect(jsonPath("$.members[1].monsterId").value(second.getId().toString()));
-		mockMvc.perform(get(SNAPSHOT, UUID.randomUUID(), team.teamId()).secure(true).header("Authorization", token))
+		UUID other = UUID.randomUUID();
+		mockMvc.perform(get(SNAPSHOT, other, team.teamId()).secure(true).header("Authorization", token))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(get(SNAPSHOT, other, team.teamId()).secure(true).header("Authorization", issuer.acting(READ, other)))
 				.andExpect(status().isNotFound());
 		transactions.executeWithoutResult(status -> teamMemberRepository.deleteAllByTeam_Id(team.teamId()));
 		mockMvc.perform(get(SNAPSHOT, player, team.teamId()).secure(true).header("Authorization", token))
@@ -509,7 +444,7 @@ class CollectionRepositoryConstraintTests {
 	}
 
 	private org.springframework.test.web.servlet.ResultActions grant(UUID player, String body) throws Exception {
-		return mockMvc.perform(post(GRANT, player).secure(true).header("Authorization", issuer.encounter(WRITE))
+		return mockMvc.perform(post(GRANT, player).secure(true).header("Authorization", issuer.acting(WRITE, player))
 				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 

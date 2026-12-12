@@ -22,6 +22,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 
 import java.time.Clock;
@@ -48,10 +49,12 @@ public class SecurityConfiguration {
 			@Value("${collection.security.starter-enabled:false}") boolean starterEnabled,
 			@Value("${collection.security.starter-caller-azp:}") String expectedAzp,
 			@Value("${collection.security.starter-caller-sub:}") String expectedSubject,
+			@Value("${collection.security.receipt-caller-azp:}") String receiptAzp,
+			@Value("${collection.security.receipt-caller-sub:}") String receiptSubject,
 			@Value("${collection.security.team-snapshot-caller-azp:}") String snapshotCallerAzp,
 			@Value("${collection.security.team-snapshot-caller-sub:}") String snapshotCallerSubject) throws Exception {
 		var authenticationConverter = new JwtAuthenticationConverter();
-		var snapshotAccess = encounterAccess(publicAudience, internalAudience, snapshotCallerAzp,
+		var snapshotAccess = serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
 				snapshotCallerSubject, "collection:team-snapshot:read");
 		AuthenticationEntryPoint apiAuthenticationEntryPoint = (request, response, exception) -> errors.write(request,
 				response, org.springframework.http.HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication required.");
@@ -87,8 +90,17 @@ public class SecurityConfiguration {
 						.requestMatchers(HttpMethod.GET, "/internal/players/*/teams/*/snapshot")
 						.access(snapshotAccess)
 						.requestMatchers(HttpMethod.POST, "/internal/players/*/monsters/grant")
-						.access(encounterAccess(publicAudience, internalAudience, snapshotCallerAzp,
+						.access(serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
 								snapshotCallerSubject, "collection:monster-grant:write"))
+						.requestMatchers(HttpMethod.PUT, "/internal/v1/encounter-captures/*")
+						.access(serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
+								snapshotCallerSubject, "collection:capture:write"))
+						.requestMatchers(HttpMethod.GET, "/internal/v1/encounter-captures/*")
+						.access(AuthorizationManagers.anyOf(
+								serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
+										snapshotCallerSubject, "collection:capture:read"),
+								serviceAccess(publicAudience, internalAudience, receiptAzp,
+										receiptSubject, "collection:capture:read")))
 						.requestMatchers("/internal/**", "/api/v1/internal/**").denyAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(exceptions -> exceptions
@@ -106,7 +118,7 @@ public class SecurityConfiguration {
 				.build();
 	}
 
-	private static AuthorizationManager<RequestAuthorizationContext> encounterAccess(
+	private static AuthorizationManager<RequestAuthorizationContext> serviceAccess(
 			String publicAudience, String internalAudience, String azp, String subject, String scope) {
 		return (authentication, context) -> {
 			if (!(authentication.get() instanceof JwtAuthenticationToken caller)) {

@@ -190,7 +190,8 @@ class EncounterPersistenceIntegrationTests {
 	}
 
 	private static EncounterService.AdmitRequest admitRequest(Sighting sighting) {
-		return new EncounterService.AdmitRequest(sighting.sightingId(), 1, "team-v1", "v1.0");
+		return new EncounterService.AdmitRequest(sighting.sightingId(), 1,
+				UUID.fromString("70000000-0000-4000-8000-000000000001"), "team-v1", "v1.0");
 	}
 
 	private long count(String table, String where, Object... args) {
@@ -369,8 +370,12 @@ class EncounterPersistenceIntegrationTests {
 		assertThat(replay.status()).isEqualTo("RESULT_RECORDED");
 		verify(teamPort, times(1)).snapshot(any());
 		assertThat(count("encounters", "player_id = ?", player.playerId())).isEqualTo(1);
-		var changed = new EncounterService.AdmitRequest(sighting.sightingId(), 1, "team-v2", "v1.0");
+		var changed = new EncounterService.AdmitRequest(sighting.sightingId(), 1, UUID.randomUUID(), "team-v1", "v1.0");
 		assertThatThrownBy(() -> encounterService.admit(player, "replay", changed))
+			.isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("KEY_CONFLICT"));
+		var changedVersion = new EncounterService.AdmitRequest(sighting.sightingId(), 1,
+				admitRequest(sighting).teamId(), "team-v2", "v1.0");
+		assertThatThrownBy(() -> encounterService.admit(player, "replay", changedVersion))
 			.isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("KEY_CONFLICT"));
 		assertThat(encounterService.operation(player, first.operationId()).status()).isEqualTo("RESULT_RECORDED");
 		assertThatThrownBy(() -> encounterService.operation(player(1), first.operationId()))
@@ -394,10 +399,10 @@ class EncounterPersistenceIntegrationTests {
 
 		PlayerContext other = player(1);
 		Sighting fresh = openSighting(other, SpeciesCatalog.DUNEKIT, 1, new Stats(0, 0, 0));
-		var wrongVersion = new EncounterService.AdmitRequest(fresh.sightingId(), 2, "team-v1", "v1.0");
+		var wrongVersion = new EncounterService.AdmitRequest(fresh.sightingId(), 2, UUID.randomUUID(), "team-v1", "v1.0");
 		assertThatThrownBy(() -> encounterService.admit(other, "version", wrongVersion))
 			.isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("VERSION_CONFLICT"));
-		var foreign = new EncounterService.AdmitRequest(held.sightingId(), 1, "team-v1", "v1.0");
+		var foreign = new EncounterService.AdmitRequest(held.sightingId(), 1, UUID.randomUUID(), "team-v1", "v1.0");
 		assertThatThrownBy(() -> encounterService.admit(other, "foreign", foreign))
 			.isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("SIGHTING_UNAVAILABLE"));
 		assertThat(sightings.find(fresh.sightingId(), other.playerId()).orElseThrow().status()).isEqualTo(Sighting.OPEN);

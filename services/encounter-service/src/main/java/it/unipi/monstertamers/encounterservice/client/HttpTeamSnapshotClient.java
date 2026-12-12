@@ -13,7 +13,7 @@ import it.unipi.monstertamers.encounterservice.rules.Stats;
 import it.unipi.monstertamers.encounterservice.rules.Trait;
 import tools.jackson.databind.JsonNode;
 
-/** Client for Collection's proposed POST /internal/v1/team-snapshots (not implemented upstream yet). */
+/** Reads the immutable admission snapshot for the selected saved team. */
 @Component
 public class HttpTeamSnapshotClient implements TeamSnapshotPort {
 
@@ -30,10 +30,18 @@ public class HttpTeamSnapshotClient implements TeamSnapshotPort {
 		String token = credentials.bearer(ServiceCredentials.COLLECTION, request.playerId());
 		RemoteHttp.Response response = http.send("POST", "/internal/v1/team-snapshots", "Bearer " + token,
 				"team-snapshot:" + request.encounterId(), Json.tree(request));
+		if (response.status() == 404) {
+			throw new RemoteCallException(409, "TEAM_INVALID", false);
+		}
 		if (response.status() != 200 && response.status() != 201) {
 			throw RemoteHttp.failure(response);
 		}
-		return parse(Wire.object(response.body()));
+		JsonNode body = Wire.object(response.body());
+		if (!request.teamId().equals(Wire.uuid(body, "teamId"))
+				|| !request.expectedTeamVersion().equals(Wire.text(body, "teamVersion"))) {
+			throw RemoteCallException.unavailable();
+		}
+		return parse(body);
 	}
 
 	static TeamSnapshot parse(JsonNode body) {

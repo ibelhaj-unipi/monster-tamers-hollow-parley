@@ -9,13 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
-import java.security.MessageDigest;
-import java.security.cert.Certificate;
-import java.util.HexFormat;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
-import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLHandshakeException;
 
@@ -34,8 +29,8 @@ class JwksHttpsTests {
 	@Test
 	void jwksRotationRejectsTheRetiredLeafEvenWhileItRemainsTrusted() throws Exception {
 		String password = UUID.randomUUID().toString();
-		var current = fixture("current", password);
-		var next = fixture("next", password);
+		var current = TlsFixture.create(temporary, "current", password);
+		var next = TlsFixture.create(temporary, "next", password);
 		Path trustStore = temporary.resolve("trust.p12");
 		var anchors = KeyStore.getInstance("PKCS12");
 		anchors.load(null, null);
@@ -72,40 +67,10 @@ class JwksHttpsTests {
 		return PinnedPlayerRestClientConfiguration.jwksRestTemplate(uri, pins, true).getForObject(uri, String.class);
 	}
 
-	private Fixture fixture(String name, String password) throws Exception {
-		Path store = temporary.resolve(name + ".p12");
-		Path log = temporary.resolve(name + ".log");
-		var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
-				"-genkeypair", "-alias", name, "-keyalg", "RSA", "-keysize", "2048", "-validity", "2",
-				"-dname", "CN=localhost", "-ext", "SAN=ip:127.0.0.1", "-storetype", "PKCS12",
-				"-keystore", store.toString(), "-storepass", password)
-				.redirectErrorStream(true).redirectOutput(log.toFile()).start();
-		try {
-			assertThat(process.waitFor(30, TimeUnit.SECONDS)).as("keytool finished").isTrue();
-			assertThat(process.exitValue()).as("keytool output: %s", Files.readString(log)).isZero();
-		}
-		finally {
-			if (process.isAlive()) process.destroyForcibly();
-		}
-		KeyStore keys = KeyStore.getInstance("PKCS12");
-		try (var input = Files.newInputStream(store)) {
-			keys.load(input, password.toCharArray());
-		}
-		var managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-		managers.init(keys, password.toCharArray());
-		var context = SSLContext.getInstance("TLS");
-		context.init(managers.getKeyManagers(), null, null);
-		Certificate certificate = keys.getCertificate(name);
-		String pin = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded()));
-		return new Fixture(context, certificate, pin);
-	}
-
 	private static void restoreProperty(String key, String value) {
 		if (value == null) System.clearProperty(key);
 		else System.setProperty(key, value);
 	}
-
-	private record Fixture(SSLContext context, Certificate certificate, String pin) { }
 
 	private static final class JwksServer implements AutoCloseable {
 		private static final String KEYS = "{\"keys\":[]}";

@@ -26,7 +26,7 @@ import it.unipi.monstertamers.collectionservice.api.ApiErrorWriter;
 import it.unipi.monstertamers.collectionservice.api.ApiExceptionHandler;
 import it.unipi.monstertamers.collectionservice.collection.TeamService;
 import it.unipi.monstertamers.collectionservice.collection.TeamSnapshotController;
-import it.unipi.monstertamers.collectionservice.collection.TeamSnapshotDtos;
+import it.unipi.monstertamers.collectionservice.collection.AdmissionSnapshotService;
 import it.unipi.monstertamers.collectionservice.security.SecurityConfiguration;
 
 @WebMvcTest(value = TeamSnapshotController.class, properties = {
@@ -42,15 +42,16 @@ class TeamSnapshotControllerTests {
 	private static final UUID PLAYER_ID = UUID.fromString("30000000-0000-4000-8000-000000000001");
 	private static final UUID TEAM_ID = UUID.fromString("70000000-0000-4000-8000-000000000001");
 	private static final UUID ENCOUNTER_ID = UUID.fromString("80000000-0000-4000-8000-000000000001");
-	private static final TeamSnapshotDtos.TeamSnapshot SNAPSHOT = new TeamSnapshotDtos.TeamSnapshot(
-			ENCOUNTER_ID, TEAM_ID, PLAYER_ID, 3, "v1.0", List.of());
+	private static final AdmissionSnapshotService.Snapshot SNAPSHOT = new AdmissionSnapshotService.Snapshot(
+			UUID.randomUUID(), ENCOUNTER_ID, TEAM_ID, PLAYER_ID, "3", "v1.0", "v1.0", "0", List.of());
 
 	@Autowired MockMvc mockMvc;
 	@MockitoBean TeamService teams;
+	@MockitoBean AdmissionSnapshotService admissions;
 
 	@Test
 	void configuredEncounterServiceCanRequestATeamSnapshotOverHttps() throws Exception {
-		when(teams.snapshot(PLAYER_ID, TEAM_ID, ENCOUNTER_ID, 3, "v1.0")).thenReturn(SNAPSHOT);
+		when(admissions.admit(PLAYER_ID, TEAM_ID, ENCOUNTER_ID, 3, "v1.0")).thenReturn(new AdmissionSnapshotService.Result(true, SNAPSHOT));
 		mockMvc.perform(post("/internal/v1/team-snapshots").secure(true).with(encounterService())
 					.contentType(MediaType.APPLICATION_JSON).content(snapshotRequest()))
 				.andExpect(status().isCreated())
@@ -61,7 +62,7 @@ class TeamSnapshotControllerTests {
 
 	@Test
 	void reportsInvalidatedMembershipAsConflict() throws Exception {
-		when(teams.snapshot(PLAYER_ID, TEAM_ID, ENCOUNTER_ID, 3, "v1.0"))
+		when(admissions.admit(PLAYER_ID, TEAM_ID, ENCOUNTER_ID, 3, "v1.0"))
 				.thenThrow(new ResponseStatusException(HttpStatus.CONFLICT));
 		mockMvc.perform(post("/internal/v1/team-snapshots").secure(true).with(encounterService())
 					.contentType(MediaType.APPLICATION_JSON).content(snapshotRequest()))
@@ -90,7 +91,7 @@ class TeamSnapshotControllerTests {
 	}
 
 	private static org.springframework.test.web.servlet.request.RequestPostProcessor encounterService() {
-		return jwt().jwt(token -> token.subject("service-account-encounter").claim("azp", "encounter-service")
+		return jwt().jwt(token -> token.claim("player_id", PLAYER_ID.toString()).subject("service-account-encounter").claim("azp", "encounter-service")
 				.audience(List.of("collection-test", "service-internal")))
 				.authorities(new SimpleGrantedAuthority("SCOPE_collection:team-snapshot:read"));
 	}

@@ -39,7 +39,7 @@ public class EncounterService {
 	private static final Set<String> REJECTION_CODES = Set.of("TEAM_INVALID", "NOT_READY", "VERSION_CONFLICT",
 			"RULESET_MISMATCH", "RULESET_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE");
 
-	public record AdmitRequest(UUID sightingId, int expectedSightingVersion, String expectedTeamVersion,
+	public record AdmitRequest(UUID sightingId, int expectedSightingVersion, UUID teamId, String expectedTeamVersion,
 			String rulesVersion) {
 	}
 
@@ -67,12 +67,12 @@ public class EncounterService {
 
 	public OperationView admit(PlayerContext player, String key, AdmitRequest request) {
 		if (!Keys.valid(key) || request == null || request.sightingId() == null || request.expectedSightingVersion() < 1
-				|| request.expectedTeamVersion() == null || request.expectedTeamVersion().isBlank()
+				|| request.teamId() == null || request.expectedTeamVersion() == null || request.expectedTeamVersion().isBlank()
 				|| request.expectedTeamVersion().length() > 256 || request.rulesVersion() == null) {
 			throw ApiException.invalid();
 		}
 		String digest = Json.sha256("admit|" + request.sightingId() + "|" + request.expectedSightingVersion() + "|"
-				+ request.expectedTeamVersion() + "|" + request.rulesVersion());
+				+ request.teamId() + "|" + request.expectedTeamVersion() + "|" + request.rulesVersion());
 
 		// Replay lookup precedes mutable validation.
 		var replay = operations.findByKey(player.playerId(), key);
@@ -111,7 +111,7 @@ public class EncounterService {
 			PlayerSnapshot playerSnapshot = playerSnapshots.snapshot(new PlayerSnapshotRequest(encounterId,
 					player.playerId(), sighting.tier(), properties.rulesVersion()));
 			TeamSnapshot teamSnapshot = teamSnapshots.snapshot(new TeamSnapshotRequest(encounterId,
-					player.playerId(), request.expectedTeamVersion(), properties.rulesVersion()));
+					player.playerId(), request.teamId(), request.expectedTeamVersion(), properties.rulesVersion()));
 			String notReady = eligibility(playerSnapshot, sighting);
 			if (notReady != null) {
 				return reject(operation, sighting.sightingId(), notReady);

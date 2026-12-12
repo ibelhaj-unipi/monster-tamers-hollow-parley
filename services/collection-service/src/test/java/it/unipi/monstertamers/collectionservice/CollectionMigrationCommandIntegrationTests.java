@@ -79,9 +79,13 @@ class CollectionMigrationCommandIntegrationTests {
 				FROM pg_class
 				WHERE relname = 'species' AND relnamespace = 'collection_service'::regnamespace
 				""")).isEqualTo(MIGRATION_USER);
-		assertThat(queryLong("SELECT count(*) FROM collection_service.flyway_schema_history")).isEqualTo(8L);
+		assertThat(queryLong("SELECT count(*) FROM collection_service.flyway_schema_history")).isEqualTo(10L);
 		assertThat(queryLong("SELECT count(*) FROM collection_service.species")).isEqualTo(10L);
 		assertRoleCannotCreateRolesOrDatabases();
+		assertRuntimeStatementDenied("UPDATE collection_service.capture_receipt SET receipt = '{}'::jsonb");
+		assertRuntimeStatementDenied("DELETE FROM collection_service.capture_outbox");
+		assertRuntimeStatementDenied("DELETE FROM collection_service.team_snapshot");
+		assertRuntimeStatementDenied("UPDATE collection_service.owned_monster SET bond = 2");
 
 		UUID playerId = UUID.randomUUID();
 		UUID speciesId = UUID.fromString("10000000-0000-4000-8000-000000000001");

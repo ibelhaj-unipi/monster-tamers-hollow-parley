@@ -49,7 +49,9 @@ class CollectionReceiptHttpsTests {
     @BeforeAll
     static void start() throws Exception {
         temporary = Files.createTempDirectory("collection-https-");
-        Files.setPosixFilePermissions(temporary, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        if (Files.getFileStore(temporary).supportsFileAttributeView("posix")) {
+            Files.setPosixFilePermissions(temporary, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
         token = temporary.resolve("token");
         var fixture = OnboardingTlsFixture.create(temporary, "tls", "dns:localhost,ip:127.0.0.1");
         certificate = fixture.certificate();
@@ -81,7 +83,7 @@ class CollectionReceiptHttpsTests {
     void release() { var latch = stalled.get(); if (latch != null) latch.countDown(); SSLContext.setDefault(trusted); }
     @AfterAll
     static void stop() throws Exception {
-        SSLContext.setDefault(previous);
+        if (previous != null) SSLContext.setDefault(previous);
         if (server != null) server.stop(0);
         if (executor != null) executor.shutdownNow();
         if (temporary != null) try (var paths = Files.walk(temporary)) {

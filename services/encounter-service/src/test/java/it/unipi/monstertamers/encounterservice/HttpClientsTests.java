@@ -144,17 +144,19 @@ class HttpClientsTests {
 	void snapshotClientsPostTheProposedInternalPathsWithStableIdempotencyKeys() {
 		response = """
 				{"snapshotId":"00000000-0000-4000-8000-0000000000e1","encounterId":"00000000-0000-4000-8000-0000000000cc",
-				 "playerId":"00000000-0000-4000-8000-0000000000aa","teamVersion":"t1","rulesVersion":"v1.0",
+				 "teamId":"70000000-0000-4000-8000-000000000001",
+				 "playerId":"00000000-0000-4000-8000-0000000000aa","teamVersion":"1","rulesVersion":"v1.0",
 				 "contentVersion":"v1.0","collectionAppliedResultSeq":"0","members":[{"speciesId":"10000000-0000-4000-8000-000000000001",
 				 "speciesVersion":"s1","baseAttributes":{"force":6,"cunning":2,"empathy":4},"bond":1,"habitat":"MARSH",
 				 "trait":"STEADFAST","rarity":"COMMON","entryVersion":"e1"}]}""";
 		status = 201;
 		var team = new HttpTeamSnapshotClient(properties(origin()), TOKENS)
-			.snapshot(new TeamSnapshotRequest(ENCOUNTER, PLAYER, "t1", "v1.0"));
+			.snapshot(new TeamSnapshotRequest(ENCOUNTER, PLAYER,
+					UUID.fromString("70000000-0000-4000-8000-000000000001"), "1", "v1.0"));
 		assertThat(seen.get(0).path()).isEqualTo("/internal/v1/team-snapshots");
 		assertThat(seen.get(0).idempotencyKey()).isEqualTo("team-snapshot:" + ENCOUNTER);
 		assertThat(seen.get(0).body().propertyNames()).containsExactlyInAnyOrder("encounterId", "playerId",
-				"expectedTeamVersion", "rulesVersion");
+				"teamId", "expectedTeamVersion", "rulesVersion");
 		assertThat(team.members()).hasSize(1);
 		assertThat(team.members().get(0).baseAttributes().force()).isEqualTo(6);
 
