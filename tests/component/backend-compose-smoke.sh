@@ -89,6 +89,7 @@ services:
       - "$fixture/jwks:/run/jwks:ro"
   player-service:
     image: $project-player:local
+    networks: [probe]
     ports: ["127.0.0.1::8443"]
     environment:
       PLAYER_OIDC_ISSUER: $issuer
@@ -102,6 +103,7 @@ services:
     image: $project-player:local
   collection-service:
     image: $project-collection:local
+    networks: [probe]
     ports: ["127.0.0.1::8443"]
     environment:
       JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/smoke/trust.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
@@ -109,6 +111,8 @@ services:
       - "$fixture/backend-trust.p12:/run/smoke/trust.p12:ro"
   collection-migrator:
     image: $project-collection:local
+networks:
+  probe: {}
 EOF_PROBE
 
 "${compose[@]}" config --quiet

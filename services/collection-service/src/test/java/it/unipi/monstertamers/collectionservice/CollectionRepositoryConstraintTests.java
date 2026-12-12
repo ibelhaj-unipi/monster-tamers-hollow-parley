@@ -373,7 +373,9 @@ class CollectionRepositoryConstraintTests extends CollectionDatabaseTest {
 		Species species = mossgrum();
 		var first = saveOwned(owned(player, species, null));
 		var second = saveOwned(owned(player, quillwick(), null));
-		var team = teamService.create(player, "Moon Guard", List.of(first.getId(), second.getId()));
+		var saved = teamService.create(player, "Moon Guard", List.of(second.getId(), first.getId()));
+		var team = teamService.update(player, saved.teamId(), "Renamed", true, List.of(first.getId(), second.getId()), true);
+		assertThat(team.teamVersion()).isGreaterThan(saved.teamVersion());
 		String token = issuer.acting(READ, player);
 		mockMvc.perform(get(SNAPSHOT, player, team.teamId()).secure(true).header("Authorization", token))
 				.andExpect(status().isOk())

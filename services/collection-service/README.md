@@ -33,7 +33,7 @@ Use confidential Keycloak clients with service accounts enabled and browser and 
 | `GET /internal/players/{playerId}/teams/{teamId}/snapshot` | `collection:team-snapshot:read` | 200 with ordered members, team and rules versions. Missing or wrong-owner team returns 404. Invalid team, size or ownership returns 409. |
 | `POST /internal/players/{playerId}/monsters/grant` | `collection:monster-grant:write` | 201 on first grant and 200 with the identical receipt on replay. Unknown species returns 404. |
 
-Apply Flyway V9 and V10 before deployment. Align `COLLECTION_RULES_VERSION`, `COLLECTION_CONTENT_VERSION` and `COLLECTION_POLICY_DIGEST` with Encounter. See the [request and response schemas](../../docs/openapi/collection-service.yaml). Submit every committed result in player sequence order starting at "1", including Truce and Rebuff. On retryable 409 `SEQUENCE_GAP`, settle the missing results first. A changed command or reused sequence returns 409 `KEY_CONFLICT`.
+Apply Flyway migrations through V11 before deployment. Align `COLLECTION_RULES_VERSION`, `COLLECTION_CONTENT_VERSION` and `COLLECTION_POLICY_DIGEST` with Encounter. See the [request and response schemas](../../docs/openapi/collection-service.yaml). Submit every committed result in player sequence order starting at "1", including Truce and Rebuff. On retryable 409 `SEQUENCE_GAP`, settle the missing results first. A changed command or reused sequence returns 409 `KEY_CONFLICT`.
 
 Collection commits the receipt, outbox entry and any ownership or Bond change together. An Accord or Flawless Accord creates an unowned species at Bond 1 or increases Bond by one up to 5. Only a duplicate already at 5 earns a 5 Standing entitlement. Player fetches the receipt and [verifies its digest](../../docs/player-service/reward-settlement.md) before applying Standing.
 
@@ -82,7 +82,38 @@ The runtime image is pinned and runs as UID/GID 10001 with no-new-privileges-com
 
 Starter traffic is disabled by default. Setting `COLLECTION_STARTER_ENABLED=true` requires valid Player, token issuer and JWKS leaf pins at startup. The stock backend Compose overlay keeps starter traffic disabled and requires `COLLECTION_JWKS_TLS_CERTIFICATE_SHA256` for authenticated Collection routes. Set `COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256` for Player-backed identity lookups. See `docs/collection-service/starter-provider-tls.md` for all settings and rotation steps.
 
-Run with a distinct Collection runtime database user, not the bootstrap or migration role. The bootstrap script grants the runtime only the Collection schema/table rights needed by the service; keep migration credentials out of the service container.
+### Local TLS setup
+
+From the repository root, generate a fresh 90-day self-signed certificate for `collection-service`, `localhost` and `127.0.0.1` with OpenSSL. The script refuses to reuse an output directory.
+
+```sh
+sh services/collection-service/scripts/generate-tls.sh "$HOME/collection-tls"
+```
+
+Use the public `collection.pem` as a trust anchor for local clients. For the stock Compose overlay set `COLLECTION_TLS_CERTIFICATE_FILE` and `COLLECTION_TLS_PRIVATE_KEY_FILE` to the absolute paths of `collection.pem` and `collection.key`. On Linux grant UID 10001 read access to these two files, for example with `setfacl -m u:10001:r "$HOME/collection-tls/collection."{pem,key}` in Bash. Keep the unencrypted private key private. Rotate the certificate and client trust before expiry.
+
+Alternatively activate `SPRING_PROFILES_ACTIVE=pkcs12`, mount `collection.p12` read-only at `/run/secrets/collection.p12` or set `COLLECTION_TLS_KEYSTORE` to a file URI. Mount `collection.password` as `/run/config/COLLECTION_TLS_KEYSTORE_PASSWORD` with `SPRING_CONFIG_IMPORT=configtree:/run/config/` or inject `COLLECTION_TLS_KEYSTORE_PASSWORD` from the secret manager. The server permits TLS 1.2 and 1.3. Never commit generated files.
+
+### Deployment and data handling
+
+Copy the example environment files to local `.env` and `.env.backend` files and replace placeholders with separate random credentials, TLS paths and identity settings. Run from the repository root.
+
+```sh
+docker compose --env-file .env --env-file .env.backend -f compose.yaml -f compose.backend.yaml config --quiet
+docker compose --env-file .env --env-file .env.backend -f compose.yaml -f compose.backend.yaml up --build -d collection-service
+```
+
+Both `backend` and `collection-data` are internal Docker networks. Only Collection, its migrator and PostgreSQL share `collection-data`. The gateway and the trusted identity provider (or controlled HTTPS egress proxy) must be reachable on `backend`. An external JWKS hostname alone will fail on an isolated network. Use an internal DNS name covered by the certificate and supply the issuing CA in the JVM trust store. The stock overlay publishes no Collection ports. The smoke harness adds a temporary probe network and loopback ports for tests only.
+
+PostgreSQL bootstraps distinct admin, migrator and runtime roles. Only the migrator owns the schema. V11 restricts team updates to editable fields and versions. Membership changes use insert/delete. Direct Bond updates and receipt changes are denied. Keep database passwords, OAuth client credentials, JWTs and TLS keys out of logs, images and source control. Use a secret manager and encrypted storage for database volumes and backups. The default local PostgreSQL connection uses the isolated Docker network without database TLS.
+
+Collection stores gameplay data, pseudonymous UUIDs and user-supplied names. It has no password, token, payment or private-key columns. Names can still contain personal information. No field-level encryption is applied. Restrict access to names and linked gameplay records and avoid including personal data in names.
+
+### HTTP protections
+
+Only GET health is anonymous. The route and method allowlist rejects unlisted operations. The decoder verifies the signature against the pinned JWKS, issuer, audience, timestamps and subject. Browser routes reject tokens bearing the configured internal audience. OAuth scopes map to `SCOPE_*`, and Keycloak realm and Collection client roles map to `ROLE_*`. Roles cannot satisfy an internal scope check.
+
+The JSON body limit is 16 KiB including chunked requests. Larger bodies return 413. Unknown and duplicate fields, trailing JSON values, malformed UUIDs, control characters and unsafe names are rejected. Display names use NFC normalization. Render user-facing strings as text. Responses omit stack traces and exception details.
 
 ## Team API checks
 
