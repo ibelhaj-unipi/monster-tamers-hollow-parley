@@ -14,6 +14,27 @@ Set `COLLECTION_TEAM_MAX_TEAMS` (default 5) and `COLLECTION_TEAM_MAX_MEMBERS` (d
 
 The Encounter service requests a fresh snapshot with `POST /internal/v1/team-snapshots` and `{ "encounterId": "<uuid>", "playerId": "<uuid>", "teamId": "<uuid>", "expectedTeamVersion": 3, "rulesVersion": "v1.0" }`. Collection checks the team version, rules version, configured size limit, and current ownership again before returning ordered member data. A changed/invalid team or member ownership mismatch returns 409. The route requires HTTPS, both Collection audiences, the `collection:team-snapshot:read` scope, and the configured Encounter service identity.
 
+## Internal Encounter API
+
+Encounter calls Collection directly at `https://collection-service:8443`. The public gateway must allowlist public routes only, reject `/internal` and every descendant before forwarding, and never rewrite a public path to an internal route. Keep the service port private. Do not mount these operations under `/api/v1`, publish them in browser clients, or proxy them with gateway credentials.
+
+Use a confidential Keycloak client with service accounts enabled and browser and password flows disabled. Request a client-credentials access token with the scope for the operation. Assign the scopes only to the Encounter service account. Configure the Keycloak realm issuer and its HTTPS JWKS endpoint with `COLLECTION_OIDC_ISSUER` and `COLLECTION_OIDC_JWK_SET_URI`. The JWT must include both `COLLECTION_OIDC_AUDIENCE` and a distinct `COLLECTION_OIDC_INTERNAL_AUDIENCE`. Both operations use the existing Encounter identity settings. Set `COLLECTION_TEAM_SNAPSHOT_CALLER_AZP` to the client ID and `COLLECTION_TEAM_SNAPSHOT_CALLER_SUB` to the service account's exact token subject. Missing caller settings deny access. Missing or invalid tokens return 401. Valid player tokens and service tokens without the required scope return 403.
+
+| Direct request | Required scope | Result |
+| --- | --- | --- |
+| `GET /internal/players/{playerId}/teams/{teamId}/snapshot` | `collection:team-snapshot:read` | 200 with ordered members, team and rules versions. Missing or wrong-owner team returns 404. Invalid team, size or ownership returns 409. |
+| `POST /internal/players/{playerId}/monsters/grant` | `collection:monster-grant:write` | 201 on first grant and 200 with the identical receipt on replay. Unknown species returns 404. |
+
+Store the whole GET response with the encounter. Each member includes the owned `monsterId`, `speciesId`, `baseAttributes` (force, cunning, empathy), `bond`, `speciesVersion` and `entryVersion`. The GET reads current state in one repeatable-read transaction. Use the existing version-checked POST when the caller must reject a stale team selection.
+
+Example grant body
+
+```json
+{"speciesId":"10000000-0000-4000-8000-000000000004","idempotencyKey":"encounter-42"}
+```
+
+Use the same nonblank key on retries (up to 255 characters, no control characters). The receipt contains `playerId`, `monsterId`, `speciesId` and `idempotencyKey`. A reward starts at Bond 1. Reusing the key for a different species or using a new key for an already owned species returns 409. Another player may use the same key. Apply Flyway V8 before deployment. It enforces unique reward keys per player while preserving shared references for the three starter monsters.
+
 ## Starter provisioning
 
 The starter allocation is a backend effect. Player should trigger it after Player has committed the caller's onboarding intent and Charter prerequisite. The frontend may request Player onboarding, but must never call the Collection grant endpoint.

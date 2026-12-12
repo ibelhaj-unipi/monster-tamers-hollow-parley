@@ -2,6 +2,14 @@ package it.unipi.monstertamers.collectionservice;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.AUDIENCES;
+import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.CLIENT;
+import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.ISSUER;
+import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.READ;
+import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.SUBJECT;
+import static it.unipi.monstertamers.collectionservice.EncounterTestIssuer.WRITE;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -14,6 +22,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -58,6 +68,19 @@ import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptR
 @AutoConfigureMockMvc
 @Testcontainers
 class CollectionRepositoryConstraintTests {
+	private static final String SNAPSHOT = "/internal/players/{playerId}/teams/{teamId}/snapshot";
+	private static final String GRANT = "/internal/players/{playerId}/monsters/grant";
+	private static EncounterTestIssuer issuer;
+
+	@BeforeAll
+	static void startIssuer() throws Exception {
+		issuer = new EncounterTestIssuer();
+	}
+
+	@AfterAll
+	static void stopIssuer() {
+		if (issuer != null) issuer.close();
+	}
 
 	private static final String POSTGRES_IMAGE =
 			"postgres:16.10-alpine3.22@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297";
@@ -109,8 +132,10 @@ class CollectionRepositoryConstraintTests {
 
 	@DynamicPropertySource
 	static void configureRuntime(DynamicPropertyRegistry registry) {
-		registry.add("COLLECTION_OIDC_ISSUER", () -> "https://identity.example.test/collection-service-test");
-		registry.add("COLLECTION_OIDC_JWK_SET_URI", () -> "https://identity.example.test/jwks");
+		registry.add("COLLECTION_OIDC_ISSUER", () -> ISSUER);
+		registry.add("COLLECTION_OIDC_JWK_SET_URI", () -> issuer.jwksUri());
+		registry.add("COLLECTION_TEAM_SNAPSHOT_CALLER_AZP", () -> CLIENT);
+		registry.add("COLLECTION_TEAM_SNAPSHOT_CALLER_SUB", () -> SUBJECT);
 		registry.add("COLLECTION_OIDC_AUDIENCE", () -> "collection-service-test");
 		registry.add("collection.security.internal-audience", () -> "service-internal-test");
 		registry.add("collection.security.starter-caller-azp", () -> "player-service-test");
@@ -372,6 +397,124 @@ class CollectionRepositoryConstraintTests {
 				.isInstanceOf(SQLException.class);
 		assertThatThrownBy(() -> insertTeamMember(team.getId(), UUID.randomUUID(), team.getPlayerId(), 2))
 				.isInstanceOf(SQLException.class);
+	}
+
+	@Test
+	void rejectsCorrectEncounterClaimsSignedWithAnUntrustedKey() throws Exception {
+		try (var untrusted = new EncounterTestIssuer()) {
+			mockMvc.perform(get(SNAPSHOT, UUID.randomUUID(), UUID.randomUUID()).secure(true)
+						.header("Authorization", untrusted.encounter(READ)))
+					.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+		}
+	}
+
+	@Test
+	void internalRoutesRejectPlayerTokensAndEnforceServiceClaimsAndScope() throws Exception {
+		UUID player = UUID.randomUUID();
+		String body = grantBody(mossgrum().getId(), "encounter-1");
+		String browser = issuer.bearer("browser", player.toString(), List.of("collection-service-test"), "openid");
+		for (String token : List.of(browser, issuer.bearer(CLIENT, player.toString(), AUDIENCES, READ + " " + WRITE),
+				issuer.bearer("browser", SUBJECT, AUDIENCES, READ + " " + WRITE),
+				issuer.bearer(CLIENT, SUBJECT, List.of("collection-service-test"), READ + " " + WRITE),
+				issuer.encounter("openid"))) {
+			mockMvc.perform(get(SNAPSHOT, player, UUID.randomUUID()).secure(true).header("Authorization", token))
+					.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+			mockMvc.perform(post(GRANT, player).secure(true).header("Authorization", token)
+					.contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+		}
+		mockMvc.perform(post(GRANT, player).secure(true).header("Authorization", issuer.encounter(READ))
+				.contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+		mockMvc.perform(get(SNAPSHOT, player, UUID.randomUUID()).secure(true)
+				.header("Authorization", issuer.encounter(WRITE))).andExpect(status().isForbidden());
+		mockMvc.perform(post(GRANT, player).header("Authorization", issuer.encounter(WRITE))
+				.contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+		mockMvc.perform(get(SNAPSHOT, player, UUID.randomUUID()).secure(true)).andExpect(status().isUnauthorized());
+		mockMvc.perform(post(GRANT, player).secure(true)).andExpect(status().isUnauthorized());
+		mockMvc.perform(post("/api/v1" + GRANT, player).secure(true).header("Authorization", issuer.encounter(WRITE)))
+				.andExpect(status().isForbidden());
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(player)).isEmpty();
+	}
+
+	@Test
+	void encounterReadsOrderedVersionedSnapshotOnlyForTheRightPlayerAndValidMembers() throws Exception {
+		UUID player = UUID.randomUUID();
+		Species species = mossgrum();
+		var first = saveOwned(owned(player, species, null));
+		var second = saveOwned(owned(player, quillwick(), null));
+		var team = teamService.create(player, "Moon Guard", List.of(first.getId(), second.getId()));
+		String token = issuer.encounter(READ);
+		mockMvc.perform(get(SNAPSHOT, player, team.teamId()).secure(true).header("Authorization", token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.playerId").value(player.toString()))
+				.andExpect(jsonPath("$.teamId").value(team.teamId().toString()))
+				.andExpect(jsonPath("$.teamVersion").value((int) team.teamVersion()))
+				.andExpect(jsonPath("$.members[0].monsterId").value(first.getId().toString()))
+				.andExpect(jsonPath("$.members[0].speciesId").value(species.getId().toString()))
+				.andExpect(jsonPath("$.members[0].baseAttributes.force").value(6))
+				.andExpect(jsonPath("$.members[0].baseAttributes.cunning").value(2))
+				.andExpect(jsonPath("$.members[0].baseAttributes.empathy").value(4))
+				.andExpect(jsonPath("$.members[0].bond").value(1))
+				.andExpect(jsonPath("$.members[1].monsterId").value(second.getId().toString()));
+		mockMvc.perform(get(SNAPSHOT, UUID.randomUUID(), team.teamId()).secure(true).header("Authorization", token))
+				.andExpect(status().isNotFound());
+		transactions.executeWithoutResult(status -> teamMemberRepository.deleteAllByTeam_Id(team.teamId()));
+		mockMvc.perform(get(SNAPSHOT, player, team.teamId()).secure(true).header("Authorization", token))
+				.andExpect(status().isConflict());
+	}
+
+	@Test
+	void concurrentRewardGrantsAndReplayReturnOneImmutablePlayerScopedResult() throws Exception {
+		UUID player = UUID.randomUUID();
+		UUID species = mossgrum().getId();
+		String body = grantBody(species, "encounter-1");
+		var gate = new CountDownLatch(1);
+		String original;
+		try (var executor = Executors.newFixedThreadPool(2)) {
+			var a = executor.submit(() -> { gate.await(); return grant(player, body).andReturn().getResponse(); });
+			var b = executor.submit(() -> { gate.await(); return grant(player, body).andReturn().getResponse(); });
+			gate.countDown();
+			var first = a.get(20, TimeUnit.SECONDS);
+			var second = b.get(20, TimeUnit.SECONDS);
+			assertThat(List.of(first.getStatus(), second.getStatus())).containsExactlyInAnyOrder(201, 200);
+			original = first.getContentAsString();
+			assertThat(second.getContentAsString()).isEqualTo(original);
+		}
+		var rows = ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(player);
+		assertThat(rows).hasSize(1);
+		var monster = rows.getFirst();
+		assertThat(monster.getSourceReference()).isEqualTo("encounter-1");
+		assertThat(monster.getObtainedSource()).isEqualTo(ObtainedSource.REWARD);
+		personalCollectionService.changeNickname(player, monster.getId(), "Riverlight");
+		var replay = grant(player, body).andExpect(status().isOk())
+				.andExpect(jsonPath("$.monsterId").value(monster.getId().toString()))
+				.andExpect(jsonPath("$.speciesId").value(species.toString()))
+				.andExpect(jsonPath("$.playerId").value(player.toString())).andReturn();
+		assertThat(replay.getResponse().getContentAsString()).isEqualTo(original);
+		grant(player, grantBody(quillwick().getId(), "encounter-1")).andExpect(status().isConflict());
+		grant(player, grantBody(species, "encounter-2")).andExpect(status().isConflict());
+		grant(UUID.randomUUID(), body).andExpect(status().isCreated());
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(player)).hasSize(1);
+	}
+
+	@Test
+	void rewardRejectsUnknownSpeciesAndMissingOrInvalidKeysWithoutWriting() throws Exception {
+		UUID player = UUID.randomUUID();
+		UUID species = mossgrum().getId();
+		grant(player, grantBody(UUID.randomUUID(), "encounter-1")).andExpect(status().isNotFound());
+		grant(player, "{\"speciesId\":\"" + species + "\"}").andExpect(status().isBadRequest());
+		grant(player, grantBody(species, "  ")).andExpect(status().isBadRequest());
+		grant(player, grantBody(species, "line\\nbreak")).andExpect(status().isBadRequest());
+		grant(player, grantBody(species, "x".repeat(256))).andExpect(status().isBadRequest());
+		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(player)).isEmpty();
+	}
+
+	private org.springframework.test.web.servlet.ResultActions grant(UUID player, String body) throws Exception {
+		return mockMvc.perform(post(GRANT, player).secure(true).header("Authorization", issuer.encounter(WRITE))
+				.contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private static String grantBody(UUID species, String key) {
+		return "{\"speciesId\":\"" + species + "\",\"idempotencyKey\":\"" + key + "\"}";
 	}
 
 	private Species mossgrum() {

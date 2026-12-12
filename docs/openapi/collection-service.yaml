@@ -3,8 +3,9 @@ info:
   title: Monster Tamers Collection Service API
   version: 1.0.0
   description: >-
-    Authenticated catalogue and personal collection routes plus a source-bound,
-    Player-only starter grant. Personal collection routes forward the validated
+    Authenticated catalogue, collection and team routes plus internal service operations.
+    The public gateway must never route or rewrite requests to /internal.
+    Personal collection routes forward the validated
     caller JWT to Player POST /api/v1/players/me to obtain the canonical playerId.
     Starter grants are triggered by Player after durable onboarding, never by a
     public player client.
@@ -269,6 +270,82 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TeamConflict' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /internal/players/{playerId}/teams/{teamId}/snapshot:
+    get:
+      operationId: getCurrentTeamSnapshot
+      summary: Read the current validated team directly from Collection
+      description: Requires the Encounter service identity and collection:team-snapshot:read over HTTPS.
+      security:
+        - internalServiceJwt: []
+      parameters:
+        - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: teamId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Record this snapshot with the encounter.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [teamId, playerId, teamVersion, rulesVersion, members]
+                properties:
+                  teamId: { type: string, format: uuid }
+                  playerId: { type: string, format: uuid }
+                  teamVersion: { type: integer, format: int64 }
+                  rulesVersion: { type: string }
+                  members:
+                    type: array
+                    minItems: 1
+                    items: { $ref: '#/components/schemas/SnapshotMember' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Invalid team, size or current ownership.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+  /internal/players/{playerId}/monsters/grant:
+    post:
+      operationId: grantRewardMonster
+      summary: Grant an encounter reward once per player and key
+      description: Requires the Encounter service identity and collection:monster-grant:write over HTTPS.
+      security:
+        - internalServiceJwt: []
+      parameters:
+        - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [speciesId, idempotencyKey]
+              properties:
+                speciesId: { type: string, format: uuid }
+                idempotencyKey: { type: string, minLength: 1, maxLength: 255, description: Nonblank key without control characters. }
+      responses:
+        '201':
+          description: New reward at Bond 1.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RewardReceipt' }
+        '200':
+          description: Exact replay of the original reward receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RewardReceipt' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Key already used for a different species or species already owned under another grant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
   /internal/v1/players/{playerId}/starter-grant:
     put:
       operationId: grantFixedStarters
@@ -329,7 +406,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Player service identity with configured audiences, azp/sub and write scope; HTTPS required.
+      description: Keycloak client-credentials JWT with both Collection audiences, configured azp/sub and operation scope over HTTPS.
   parameters:
     SpeciesId:
       name: speciesId
@@ -338,7 +415,7 @@ components:
       schema: { type: string, format: uuid }
   responses:
     InvalidRequest:
-      description: Malformed UUID, cursor, or limit.
+      description: Invalid request body, identifier or query parameter.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
@@ -348,12 +425,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
     NotFound:
-      description: Species or image is not available.
+      description: The requested resource was not found for this player or does not exist.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
     Forbidden:
-      description: Caller is not the configured Player service identity or lacks the grant scope.
+      description: Caller lacks the required identity, audience, transport or permission.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
@@ -368,6 +445,28 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
   schemas:
+    SnapshotMember:
+      type: object
+      required: [position, monsterId, speciesId, speciesVersion, baseAttributes, bond, habitat, trait, rarity, entryVersion]
+      properties:
+        position: { type: integer, minimum: 1 }
+        monsterId: { type: string, format: uuid, description: Owned monster ID. }
+        speciesId: { type: string, format: uuid }
+        speciesVersion: { type: string }
+        baseAttributes: { $ref: '#/components/schemas/Species/properties/baseAttributes' }
+        bond: { type: integer, minimum: 1, maximum: 5 }
+        habitat: { $ref: '#/components/schemas/Species/properties/habitat' }
+        trait: { $ref: '#/components/schemas/Species/properties/trait' }
+        rarity: { $ref: '#/components/schemas/Species/properties/rarity' }
+        entryVersion: { type: integer, format: int64 }
+    RewardReceipt:
+      type: object
+      required: [playerId, monsterId, speciesId, idempotencyKey]
+      properties:
+        playerId: { type: string, format: uuid }
+        monsterId: { type: string, format: uuid }
+        speciesId: { type: string, format: uuid }
+        idempotencyKey: { type: string }
     Species:
       type: object
       additionalProperties: false

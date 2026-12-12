@@ -79,7 +79,7 @@ class CollectionMigrationCommandIntegrationTests {
 				FROM pg_class
 				WHERE relname = 'species' AND relnamespace = 'collection_service'::regnamespace
 				""")).isEqualTo(MIGRATION_USER);
-		assertThat(queryLong("SELECT count(*) FROM collection_service.flyway_schema_history")).isEqualTo(7L);
+		assertThat(queryLong("SELECT count(*) FROM collection_service.flyway_schema_history")).isEqualTo(8L);
 		assertThat(queryLong("SELECT count(*) FROM collection_service.species")).isEqualTo(10L);
 		assertRoleCannotCreateRolesOrDatabases();
 

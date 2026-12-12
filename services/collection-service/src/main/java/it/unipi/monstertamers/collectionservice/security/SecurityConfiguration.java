@@ -21,6 +21,8 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 
 import java.time.Clock;
 import java.net.URI;
@@ -49,6 +51,8 @@ public class SecurityConfiguration {
 			@Value("${collection.security.team-snapshot-caller-azp:}") String snapshotCallerAzp,
 			@Value("${collection.security.team-snapshot-caller-sub:}") String snapshotCallerSubject) throws Exception {
 		var authenticationConverter = new JwtAuthenticationConverter();
+		var snapshotAccess = encounterAccess(publicAudience, internalAudience, snapshotCallerAzp,
+				snapshotCallerSubject, "collection:team-snapshot:read");
 		AuthenticationEntryPoint apiAuthenticationEntryPoint = (request, response, exception) -> errors.write(request,
 				response, org.springframework.http.HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication required.");
 		return http
@@ -79,25 +83,12 @@ public class SecurityConfiguration {
 							return new AuthorizationDecision(allowed);
 						})
 						.requestMatchers(HttpMethod.POST, "/internal/v1/team-snapshots")
-						.access((authentication, context) -> {
-							var authenticated = authentication.get();
-							if (!(authenticated instanceof JwtAuthenticationToken jwtAuthentication)) {
-								return new AuthorizationDecision(false);
-							}
-							Jwt token = jwtAuthentication.getToken();
-							var audiences = token.getAudience();
-							boolean allowed = context.getRequest().isSecure()
-									&& !internalAudience.isBlank()
-									&& !snapshotCallerAzp.isBlank()
-									&& !snapshotCallerSubject.isBlank()
-									&& audiences != null && audiences.contains(publicAudience)
-									&& audiences.contains(internalAudience)
-									&& snapshotCallerAzp.equals(token.getClaimAsString("azp"))
-									&& snapshotCallerSubject.equals(token.getSubject())
-									&& jwtAuthentication.getAuthorities().stream().anyMatch(authority ->
-											authority.getAuthority().equals("SCOPE_collection:team-snapshot:read"));
-							return new AuthorizationDecision(allowed);
-						})
+						.access(snapshotAccess)
+						.requestMatchers(HttpMethod.GET, "/internal/players/*/teams/*/snapshot")
+						.access(snapshotAccess)
+						.requestMatchers(HttpMethod.POST, "/internal/players/*/monsters/grant")
+						.access(encounterAccess(publicAudience, internalAudience, snapshotCallerAzp,
+								snapshotCallerSubject, "collection:monster-grant:write"))
 						.requestMatchers("/internal/**", "/api/v1/internal/**").denyAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(exceptions -> exceptions
@@ -113,6 +104,24 @@ public class SecurityConfiguration {
 							return authenticationConverter.convert(token);
 						})))
 				.build();
+	}
+
+	private static AuthorizationManager<RequestAuthorizationContext> encounterAccess(
+			String publicAudience, String internalAudience, String azp, String subject, String scope) {
+		return (authentication, context) -> {
+			if (!(authentication.get() instanceof JwtAuthenticationToken caller)) {
+				return new AuthorizationDecision(false);
+			}
+			Jwt token = caller.getToken();
+			var audiences = token.getAudience();
+			return new AuthorizationDecision(context.getRequest().isSecure()
+					&& !publicAudience.isBlank() && !internalAudience.isBlank()
+					&& !internalAudience.equals(publicAudience)
+					&& audiences != null && audiences.contains(publicAudience) && audiences.contains(internalAudience)
+					&& !azp.isBlank() && azp.equals(token.getClaimAsString("azp"))
+					&& !subject.isBlank() && subject.equals(token.getSubject())
+					&& caller.getAuthorities().stream().anyMatch(a -> ("SCOPE_" + scope).equals(a.getAuthority())));
+		};
 	}
 
 	static boolean hasExactStarterScope(Jwt token) {

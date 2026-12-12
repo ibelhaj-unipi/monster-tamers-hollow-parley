@@ -134,6 +134,7 @@ class TeamServiceTests {
 		when(members.findAllByTeam_IdOrderByPositionAsc(TEAM_ID)).thenReturn(List.of(teamMember));
 		when(monsters.findAllById(List.of(MONSTER_ID))).thenReturn(List.of());
 
+		assertStatus(HttpStatus.CONFLICT, () -> service.currentSnapshot(PLAYER_ONE, TEAM_ID));
 		assertStatus(HttpStatus.CONFLICT, () -> service.snapshot(PLAYER_ONE, TEAM_ID, ENCOUNTER_ID, 0, "v1.0"));
 	}
 

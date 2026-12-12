@@ -15,6 +15,24 @@ public interface OwnedMonsterRepository extends JpaRepository<OwnedMonster, UUID
 
 	boolean existsByPlayerIdAndSpeciesId(UUID playerId, UUID speciesId);
 
+	@Modifying
+	@Query(value = """
+			INSERT INTO collection_service.owned_monster
+			    (id, player_id, species_id, bond, obtained_source, source_reference)
+			VALUES (:id, :playerId, :speciesId, 1, 'REWARD', :key)
+			ON CONFLICT DO NOTHING
+			""", nativeQuery = true)
+	int insertReward(@Param("id") UUID id, @Param("playerId") UUID playerId,
+			@Param("speciesId") UUID speciesId, @Param("key") String key);
+
+	@Query("""
+			SELECT m.id FROM OwnedMonster m
+			WHERE m.playerId = :playerId AND m.obtainedSource = REWARD
+			    AND m.sourceReference = :key AND m.species.id = :speciesId
+			""")
+	java.util.Optional<UUID> findRewardId(@Param("playerId") UUID playerId,
+			@Param("speciesId") UUID speciesId, @Param("key") String key);
+
 	@Modifying(clearAutomatically = true, flushAutomatically = true)
 	@Query("""
 			UPDATE OwnedMonster monster

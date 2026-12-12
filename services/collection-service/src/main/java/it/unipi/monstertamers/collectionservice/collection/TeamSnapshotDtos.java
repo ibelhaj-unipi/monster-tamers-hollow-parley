@@ -8,6 +8,9 @@ import it.unipi.monstertamers.collectionservice.persistence.OwnedMonster;
 public final class TeamSnapshotDtos {
 	private TeamSnapshotDtos() { }
 
+	public record CurrentSnapshot(UUID teamId, UUID playerId, long teamVersion,
+			String rulesVersion, List<MemberSnapshot> members) { }
+
 	public record TeamSnapshot(UUID encounterId, UUID teamId, UUID playerId, long teamVersion,
 			String rulesVersion, List<MemberSnapshot> members) { }
 

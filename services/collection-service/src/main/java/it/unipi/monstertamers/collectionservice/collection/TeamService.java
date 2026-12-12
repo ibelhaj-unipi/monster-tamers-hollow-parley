@@ -118,25 +118,37 @@ public class TeamService {
 	}
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public TeamSnapshotDtos.CurrentSnapshot currentSnapshot(UUID playerId, UUID teamId) {
+		Team team = team(playerId, teamId);
+		return new TeamSnapshotDtos.CurrentSnapshot(teamId, playerId, team.getTeamVersion(),
+				team.getRulesVersion(), snapshotMembers(team));
+	}
+
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public TeamSnapshotDtos.TeamSnapshot snapshot(UUID playerId, UUID teamId, UUID encounterId,
 			long expectedTeamVersion, String rulesVersion) {
 		Team team = team(playerId, teamId);
-		if (team.getTeamVersion() != expectedTeamVersion || !team.getRulesVersion().equals(rulesVersion)
-				|| !team.isValid()) {
+		if (team.getTeamVersion() != expectedTeamVersion || !team.getRulesVersion().equals(rulesVersion)) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "The team has changed or is invalid");
 		}
-		List<TeamMember> teamMembers = members.findAllByTeam_IdOrderByPositionAsc(teamId);
+		return new TeamSnapshotDtos.TeamSnapshot(encounterId, teamId, playerId, team.getTeamVersion(),
+				team.getRulesVersion(), snapshotMembers(team));
+	}
+
+	private List<TeamSnapshotDtos.MemberSnapshot> snapshotMembers(Team team) {
+		if (!team.isValid()) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "The team is invalid");
+		}
+		List<TeamMember> teamMembers = members.findAllByTeam_IdOrderByPositionAsc(team.getId());
 		List<UUID> monsterIds = teamMembers.stream().map(member -> member.getOwnedMonster().getId()).toList();
 		List<OwnedMonster> currentOwnedMonsters = monsters.findAllById(monsterIds);
-		validator.validateSnapshotMembership(playerId, monsterIds, currentOwnedMonsters);
+		validator.validateSnapshotMembership(team.getPlayerId(), monsterIds, currentOwnedMonsters);
 		Map<UUID, OwnedMonster> ownedById = currentOwnedMonsters.stream()
 				.collect(Collectors.toMap(OwnedMonster::getId, Function.identity()));
-		List<TeamSnapshotDtos.MemberSnapshot> frozenMembers = teamMembers.stream()
+		return teamMembers.stream()
 				.map(member -> TeamSnapshotDtos.MemberSnapshot.from(member.getPosition(),
 						ownedById.get(member.getOwnedMonster().getId())))
 				.toList();
-		return new TeamSnapshotDtos.TeamSnapshot(encounterId, teamId, playerId, team.getTeamVersion(),
-				team.getRulesVersion(), frozenMembers);
 	}
 
 	private Team team(UUID playerId, UUID teamId) {
