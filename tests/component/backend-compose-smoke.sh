@@ -255,7 +255,8 @@ test "$(database_query player 'SELECT count(*) FROM player_service.players')" = 
 player_request new-identity-before-collection 404 GET /state -H "@$fixture/peer.headers"
 test "$(probe collection collection /api/v1/collection -H "@$fixture/peer.headers")" = 404
 jq -e '.code == "RESOURCE_NOT_FOUND"' "$fixture/response.json" >/dev/null
-test "$(probe collection collection /api/v1/team -H "@$fixture/peer.headers")" = 404
+test "$(probe collection collection /api/v1/teams -H "@$fixture/peer.headers")" = 404
+jq -e '.code == "RESOURCE_NOT_FOUND"' "$fixture/response.json" >/dev/null
 player_request new-identity-after-collection 404 GET /state -H "@$fixture/peer.headers"
 test "$(database_query player 'SELECT count(*) FROM player_service.players')" = 0
 test "$(probe collection collection /api/v1/collection -H "@$fixture/collection-only.headers")" = 401

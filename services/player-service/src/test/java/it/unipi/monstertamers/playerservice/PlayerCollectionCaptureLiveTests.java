@@ -193,8 +193,18 @@ class PlayerCollectionCaptureLiveTests {
             send(http, playerOrigin, "PUT", standingPath(second), actor, JSON.writeValueAsString(secondCommand), 503);
             assertThat(playerDb.scalar("SELECT standing::bigint FROM player_service.player_state")).isEqualTo(10);
             environment.put("SERVER_PORT", Integer.toString(collectionOrigin.getPort()));
+            environment.put("COLLECTION_PLAYER_PROFILE_URI", playerOrigin + "/api/v1/players/me/state");
+            environment.put("COLLECTION_PLAYER_TLS_CERTIFICATE_SHA256", pin(tls));
             collection = launch(jar, List.of("-jar", jar.toString()), environment, directory.resolve("collection-restarted.log"), tls);
             awaitCollection(collection, directory.resolve("collection-restarted.log"), http);
+            String unprovisioned = token(signing, issuer, "hollow-parley-web", "unprovisioned-contract-user",
+                    List.of(PLAYER_AUD.getFirst(), COLLECTION_AUD.getFirst()), "", null);
+            var missing = send(http, collectionOrigin, "GET", "/api/v1/teams", unprovisioned, null, 404);
+            assertThat(JSON.readTree(missing.body()).get("code").stringValue()).isEqualTo("RESOURCE_NOT_FOUND");
+            assertThat(JSON.readTree(send(http, collectionOrigin, "GET", "/api/v1/teams", user, null, 200).body())
+                    .get("items").isEmpty()).isTrue();
+            assertThat(playerDb.scalar("SELECT count(*) FROM player_service.players")).isEqualTo(1);
+            assertThat(collectionDb.scalar("SELECT count(*) FROM collection_service.team")).isZero();
             String readToken = token(signing, issuer, READ_CLIENT, READ_SUBJECT, COLLECTION_AUD, "collection:capture:read", null);
             credential(tokenFile, readToken);
             assertThat(send(http, collectionOrigin, "GET", capturePath(first), readToken, null, 200).body()).isEqualTo(firstReceipt);

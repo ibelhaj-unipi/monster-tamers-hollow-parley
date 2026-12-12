@@ -27,6 +27,7 @@ The test verifies:
 - Immutable Player replay while Collection is unavailable; a new reward stays unapplied until Collection returns.
 - Collection service restart against its existing database, stable receipt lookup and replacement of the Player receipt-read token file.
 - Concurrent Player settlement requests return one new receipt and one identical replay, with one Standing increase.
+- Named-team reads forward the signed browser JWT to the real Player state endpoint. Unknown identities remain unprovisioned; existing players can read an empty team list without creating a team.
 - Untrusted HTTPS certificates fail verification.
 
 The issuer and Encounter commands are controlled fixtures. The test does not run Encounter or Keycloak, prove authoritative Encounter result lookup, restart PostgreSQL, or complete starter onboarding. Provisioning alone deliberately leaves the player unready; a correctly authorized Player snapshot request returns `422` until onboarding completes.
