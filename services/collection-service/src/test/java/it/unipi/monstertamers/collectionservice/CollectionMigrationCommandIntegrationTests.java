@@ -50,7 +50,7 @@ class CollectionMigrationCommandIntegrationTests {
 			.withEnv("COLLECTION_DB_RUNTIME_USER", RUNTIME_USER)
 			.withEnv("COLLECTION_DB_RUNTIME_PASSWORD", RUNTIME_PASSWORD)
 			.withCopyFileToContainer(
-					MountableFile.forHostPath(initScript()),
+					MountableFile.forHostPath(initScript(), 0644),
 					"/docker-entrypoint-initdb.d/10-collection-roles.sql");
 
 	@BeforeEach

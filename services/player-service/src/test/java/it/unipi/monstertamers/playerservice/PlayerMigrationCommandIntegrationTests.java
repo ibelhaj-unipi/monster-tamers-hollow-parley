@@ -43,7 +43,7 @@ class PlayerMigrationCommandIntegrationTests {
 			.withEnv("PLAYER_DB_RUNTIME_USER", RUNTIME_USER)
 			.withEnv("PLAYER_DB_RUNTIME_PASSWORD", RUNTIME_PASSWORD)
 			.withCopyFileToContainer(
-					MountableFile.forHostPath(repositoryRoot().resolve("infrastructure/postgres/player-init.sql")),
+					MountableFile.forHostPath(repositoryRoot().resolve("infrastructure/postgres/player-init.sql"), 0644),
 					"/docker-entrypoint-initdb.d/10-player-roles.sql");
 
 	@Test

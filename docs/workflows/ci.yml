@@ -124,6 +124,48 @@ jobs:
         working-directory: services/collection-service
         run: sh ./mvnw -B clean verify spotbugs:check
 
+  player-collection-capture:
+    name: Player–Collection capture receipt contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Validate Collection OpenAPI
+        run: |
+          python3 -m venv "$RUNNER_TEMP/collection-contracts"
+          "$RUNNER_TEMP/collection-contracts/bin/pip" install openapi-spec-validator==0.9.0
+          "$RUNNER_TEMP/collection-contracts/bin/python" - <<'PYTHON'
+          import yaml
+          from openapi_spec_validator import validate
+          with open("docs/openapi/collection-service.yaml", encoding="utf-8") as source:
+              validate(yaml.safe_load(source))
+          PYTHON
+      - name: Package the real Collection provider
+        working-directory: services/collection-service
+        run: sh ./mvnw -B -DskipTests package
+      - name: Verify Player against real HTTPS Collection receipts
+        working-directory: services/player-service
+        run: >-
+          sh ./mvnw -B -Dtest=PlayerCollectionCaptureLiveTests
+          -Dplayer.collection.capture.live=true
+          -Dsurefire.reportNameSuffix=capture-live test
+      - name: Upload capture contract reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: player-collection-capture-reports
+          path: |
+            services/player-service/target/surefire-reports/*-capture-live.xml
+            services/player-service/target/surefire-reports/*-capture-live.txt
+          if-no-files-found: warn
+          retention-days: 7
+
   encounter-service:
     name: Encounter Service checks
     runs-on: ubuntu-24.04
