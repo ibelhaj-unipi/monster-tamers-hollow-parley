@@ -82,6 +82,8 @@ mvn -B clean org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent verify org.jaco
 
 Open `target/site/jacoco/index.html`. The optional CLI tests run separately.
 
+For cross-service acceptance, run the [starter and named-team checks](../../tests/integration/collection-gameplay/README.md) against the combined commit. These opt-in tests use disposable PostgreSQL databases, the Player application, a Collection JAR and signed test credentials. The [team review note](../../docs/collection-service/named-team-review.md) lists the separate Gateway and live identity checks.
+
 ## HTTPS runtime and image
 
 The runtime image is pinned and runs as UID/GID 10001 with no-new-privileges-compatible filesystem requirements. The server listens on TLS port 8443; supply a PEM certificate and private key through the existing `COLLECTION_TLS_CERTIFICATE` and `COLLECTION_TLS_PRIVATE_KEY` settings. The certificate SAN must contain the DNS name clients use (for Compose, `collection-service`) and the client must verify that name. Never disable hostname verification.
