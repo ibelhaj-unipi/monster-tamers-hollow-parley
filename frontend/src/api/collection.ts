@@ -1,4 +1,4 @@
-import type { ApiClient } from './client'
+import { ApiError, type ApiClient } from './client'
 import type { CollectionEntry, OwnedMonster, Species, Team, TeamUpdate } from './types'
 
 const PAGE_SIZE = 100
@@ -58,6 +58,14 @@ export function createCollectionApi(client: ApiClient) {
         method: 'POST', body: update, idempotencyKey: crypto.randomUUID(),
       })
       return response.data
+    },
+
+    async deleteTeam(teamId: string): Promise<void> {
+      const response = await client.request<void>(`/api/v1/teams/${encodeURIComponent(teamId)}`, { method: 'DELETE' })
+      if (response.status !== 204) {
+        throw new ApiError({ status: response.status, code: 'BAD_RESPONSE', retryable: false,
+          correlationId: response.correlationId, message: 'The server did not confirm team deletion.' })
+      }
     },
 
     async updateTeam(teamId: string, update: TeamUpdate): Promise<Team> {

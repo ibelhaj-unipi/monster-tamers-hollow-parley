@@ -42,7 +42,7 @@ export interface TokenSource {
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT'
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   body?: unknown
   /** Required by the Gateway for mutating POSTs. Reuse it when retrying the same action. */
   idempotencyKey?: string
@@ -160,6 +160,10 @@ export function createApiClient(deps: {
         retryable: response.status >= 500,
         correlationId,
       })
+    }
+
+    if (response.status === 204 && options.method === 'DELETE') {
+      return { status: 204, data: undefined as T, correlationId, location: response.headers.get('Location') }
     }
 
     if (json === undefined) {

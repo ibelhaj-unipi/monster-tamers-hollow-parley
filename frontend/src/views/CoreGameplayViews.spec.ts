@@ -113,4 +113,38 @@ describe('core gameplay views', () => {
     expect(wrapper.text()).toContain('Reload the latest team')
   })
 
+  it.each([204, 403])('confirms deletion and preserves server authority for HTTP %s', async (status) => {
+    const saved = { teamId, name: 'Canopy', monsterIds: [monsterId], teamVersion: 1,
+      valid: true, validationCodes: [], rulesVersion: 'v1.0',
+      createdAt: '2026-12-12T00:00:00Z', updatedAt: '2026-12-12T00:00:00Z' }
+    const deletes: string[] = []
+    gw.server.use(
+      http.get(`${GATEWAY}/api/v1/species`, () => HttpResponse.json({ items: [species], nextCursor: null })),
+      http.get(`${GATEWAY}/api/v1/collection/me`, () => HttpResponse.json({ items: [collectionEntry] })),
+      http.get(`${GATEWAY}/api/v1/teams`, () => HttpResponse.json({ items: [saved] })),
+      http.delete(`${GATEWAY}/api/v1/teams/${teamId}`, ({ request }) => {
+        deletes.push(request.url)
+        return status === 204 ? new HttpResponse(null, { status: 204 })
+          : HttpResponse.json({ code: 'FORBIDDEN', message: 'Deletion denied.', retryable: false, correlationId: 'denied' }, { status })
+      }),
+    )
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { wrapper } = await mountView(TeamView, '/team')
+    const remove = () => wrapper.findAll('button').find((b) => b.text() === 'Delete team')!
+    await remove().trigger('click')
+    expect(deletes).toEqual([])
+    confirm.mockReturnValue(true)
+    await remove().trigger('click')
+    await flushPromises()
+    expect(deletes).toEqual([`${GATEWAY}/api/v1/teams/${teamId}`])
+    if (status === 204) {
+      expect(wrapper.text()).toContain('No saved team yet.')
+      expect((wrapper.get('#team-name').element as HTMLInputElement).value).toBe('')
+    } else {
+      expect(wrapper.text()).toContain('Deletion denied.')
+      expect((wrapper.get('#team-name').element as HTMLInputElement).value).toBe('Canopy')
+    }
+    confirm.mockRestore()
+  })
+
 })

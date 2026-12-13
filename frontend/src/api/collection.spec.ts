@@ -42,4 +42,17 @@ describe('Collection API', () => {
     expect(fetchImpl.mock.calls[2]![1]?.method).toBe('PUT')
     for (const [, init] of fetchImpl.mock.calls.slice(1)) expect(JSON.parse(String(init?.body))).toEqual(update)
   })
+  it('deletes only the selected team and expects no JSON body', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
+    await expect(setup(fetchImpl).deleteTeam(teamId)).resolves.toBeUndefined()
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe(`${GATEWAY}/api/v1/teams/${teamId}`)
+    expect(fetchImpl.mock.calls[0]![1]?.method).toBe('DELETE')
+    expect(fetchImpl.mock.calls[0]![1]?.body).toBeUndefined()
+  })
+
+  it('does not treat an undocumented success response as committed deletion', async () => {
+    await expect(setup(async () => response({ accepted: true })).deleteTeam(teamId))
+      .rejects.toMatchObject({ status: 200, code: 'BAD_RESPONSE' })
+  })
+
 })

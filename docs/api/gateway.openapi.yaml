@@ -581,6 +581,8 @@ paths:
                 monsterIds:
                   $ref: '#/components/schemas/TeamMonsterIds'
       responses:
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
         '201':
           description: Created team.
           headers:
@@ -656,6 +658,8 @@ paths:
                 monsterIds:
                   $ref: '#/components/schemas/TeamMonsterIds'
       responses:
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
         '200':
           description: Updated team.
           content:
@@ -756,6 +760,12 @@ components:
         $ref: '#/components/schemas/Uuid'
 
   responses:
+    BodyTooLarge:
+      description: Request exceeds the 16 KiB limit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     Unauthenticated:
       description: Missing or invalid bearer token.
       content:

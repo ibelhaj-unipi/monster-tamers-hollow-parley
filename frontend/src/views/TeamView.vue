@@ -113,6 +113,22 @@ async function save(): Promise<void> {
     saving.value = false
   }
 }
+async function deleteTeam(): Promise<void> {
+  const selected = team.value
+  if (!selected || saving.value || !window.confirm(`Delete team "${selected.name}"?`)) return
+  saving.value = true
+  saveError.value = null
+  try {
+    await collection.deleteTeam(selected.teamId)
+    teams.value = teams.value.filter((item) => item.teamId !== selected.teamId)
+    chooseTeam(teams.value[0]?.teamId ?? '')
+  } catch (cause) {
+    saveError.value = toApiError(cause)
+    if (saveError.value.isUnauthenticated) await auth.signOut()
+  } finally {
+    saving.value = false
+  }
+}
 </script>
 
 <template>
@@ -209,6 +225,9 @@ async function save(): Promise<void> {
       <div class="actions">
         <button type="button" class="button" :disabled="!canSave" @click="save">
           {{ saving ? 'Saving…' : 'Save team' }}
+        </button>
+        <button v-if="team" type="button" class="button button--secondary" :disabled="saving" @click="deleteTeam">
+          Delete team
         </button>
         <RouterLink to="/collection" class="button button--secondary">View collection</RouterLink>
       </div>
