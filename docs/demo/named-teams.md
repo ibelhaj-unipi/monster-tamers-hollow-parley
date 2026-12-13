@@ -41,3 +41,5 @@ Use the [opt-in starter demo](integration-plan.md#opt-in-browser-starter-demo), 
 5. Sign in as B and verify A's teams are absent. After B receives starters, B still has an independent empty team list. Check that internal paths remain unavailable through Gateway.
 
 Record the tested commit and sanitized pass/fail results. The local component/routing results do not count as completion of this checklist. Production Encounter credential issuance and the final admission/settlement loop remain separate checks.
+
+Gateway alone joins the `gateway-edge` network so Docker can publish its loopback HTTPS listener. The shared backend and service data networks remain internal. Keycloak, Player, Collection, migrators and databases do not join the edge network; their existing port restrictions and Gateway's internal-route denial remain enforced.
