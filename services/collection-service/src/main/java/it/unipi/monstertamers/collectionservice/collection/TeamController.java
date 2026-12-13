@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 
 import it.unipi.monstertamers.collectionservice.security.PlayerIdentityResolver;
+import it.unipi.monstertamers.collectionservice.api.InputPolicy;
 
 @RestController
 @RequestMapping("/api/v1/teams")
@@ -79,21 +80,15 @@ public class TeamController {
 	}
 
 	private static String text(JsonNode value, String message) {
-		if (value == null || !value.isTextual()) throw invalid(message);
-		return value.textValue();
+		if (value == null || !value.isString()) throw invalid(message);
+		return value.stringValue();
 	}
 
 	private static List<UUID> uuids(JsonNode value) {
 		if (value == null || !value.isArray()) throw invalid("monsterIds must be an array of UUID strings");
 		List<UUID> result = new ArrayList<>();
 		for (JsonNode item : value) {
-			if (!item.isTextual()) throw invalid("monsterIds must contain UUID strings");
-			try {
-				result.add(UUID.fromString(item.textValue()));
-			}
-			catch (IllegalArgumentException exception) {
-				throw invalid("monsterIds must contain UUID strings");
-			}
+			result.add(InputPolicy.uuid(text(item, "monsterIds must contain UUID strings")));
 		}
 		return List.copyOf(result);
 	}

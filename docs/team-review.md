@@ -4,6 +4,8 @@
 
 ## Review order and responsibilities
 
+The team approved the [named-team gameplay and API change](collection-service/named-team-review.md) as confirmed on 2026-12-13. This decision covers team selection and its integration contracts. The broader rulebook checklist remains separate.
+
 1. Read the [complete v1.0 rulebook](gameplay/hollow-parley-rules-v1-proposed.md), especially calculations/fixtures (§§3–6/9), trusted reward protocol (§7), contracts (§8) and six unchecked approval groups (§12).
 2. Use the [54-task backlog](backlog/proposed-github-issues.md) and [requirements matrix](requirements-traceability.md) to review ownership, proposed criteria and inferred dependencies. All twenty mandatory stories and twenty-two local technical requirement records remain covered; documentation coverage is not implemented compliance.
 3. Consult the [original 36-decision draft](gameplay/hollow-parley-specification-draft.md) only as an unchanged audit archive. Its alternatives are preserved; the complete v1.0 proposal is the active team-review baseline.
@@ -12,7 +14,7 @@
 | Reviewer | Main review focus | Record required |
 |---|---|---|
 | IHEB | Player Charter/Standing/Rank, canonical identity, integration, atomic base-plus-bonus settlement and CI coordination | Approve/revise exact revision; no vote pre-recorded |
-| YOUNES | Exact ten-species data, starters, species-unlock/Bond rules, single ordered team, actual Collection receipt and entitlement | Review DRAFT-08–14/49 and protocol F/T fixtures; record approve/revise |
+| YOUNES | Exact ten-species data, starters, species-unlock/Bond rules, [named-team change and explicit selection](collection-service/named-team-review.md), actual Collection receipt and entitlement | Review DRAFT-08–14/49 and protocol F/T fixtures; record approve/revise |
 | KUMAR | Sightings, seventeen-step order/traits, four outcomes, resultSeq, result/history and pending reward queue | Review DRAFT-15–20/41/50; confirm gameplay gate releases at result commit |
 | ASAD | HTTPS Gateway/Keycloak integration, actor/service authorization, error/DTO contracts and Vue pending/rejected/result presentation | Review DRAFT-21–26/29/30/45/48/51; keep browser outside reward authority |
 

@@ -5,3 +5,11 @@ target/
 .idea/
 .vscode/
 HELP.md
+**/*.key
+**/*.pem
+**/*.jks
+**/*.p12
+**/*.pfx
+**/*.password
+**/secrets/
+**/.env*

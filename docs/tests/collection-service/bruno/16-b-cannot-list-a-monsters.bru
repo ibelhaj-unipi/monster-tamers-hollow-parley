@@ -1,0 +1,24 @@
+meta {
+  name: B cannot list A monsters
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{public_url}}/api/v1/collection
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_b_token}}
+}
+
+tests {
+  test('B cannot list A monsters', function () {
+    expect(res.getStatus()).to.equal(200);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(Array.isArray(b.items) && !b.items.some(x => x.monsterId === get('monster_id'))).to.equal(true);
+  });
+}

@@ -4,6 +4,8 @@ info:
   version: 1.0.0
   description: >-
     Authenticated catalogue, collection and team routes plus internal service operations.
+    JSON requests accept one object with unique, documented fields. The maximum body
+    size is 16384 bytes. Oversized requests return 413 PAYLOAD_TOO_LARGE.
     The public gateway must never route or rewrite requests to /internal.
     Personal collection routes forward the validated
     caller JWT to Player GET /api/v1/players/me/state to obtain the canonical playerId.
@@ -146,8 +148,13 @@ paths:
               additionalProperties: false
               required: [nickname]
               properties:
-                nickname: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+                nickname:
+                  type: [string, 'null']
+                  minLength: 1
+                  maxLength: 80
+                  description: Trimmed NFC text without control or format characters, line separators or angle brackets. Null clears the name.
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: Updated owned monster.
           content:
@@ -194,6 +201,7 @@ paths:
                 name: { $ref: '#/components/schemas/TeamName' }
                 monsterIds: { $ref: '#/components/schemas/TeamMonsterIds' }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201':
           description: Created team.
           headers:
@@ -246,6 +254,7 @@ paths:
                 name: { $ref: '#/components/schemas/TeamName' }
                 monsterIds: { $ref: '#/components/schemas/TeamMonsterIds' }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: Updated team.
           content:
@@ -327,6 +336,7 @@ paths:
                 speciesId: { type: string, format: uuid }
                 idempotencyKey: { type: string, minLength: 1, maxLength: 255, description: Nonblank key without control characters. }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201':
           description: New reward at Bond 1.
           content:
@@ -370,6 +380,7 @@ paths:
                     - { type: integer, format: int64, minimum: 0 }
                 rulesVersion: { type: string, minLength: 1 }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201': { $ref: '#/components/responses/FrozenTeam' }
         '200': { $ref: '#/components/responses/FrozenTeam' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
@@ -398,6 +409,7 @@ paths:
                 - { $ref: '#/components/schemas/CaptureCommand' }
               unevaluatedProperties: false
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201': { $ref: '#/components/responses/CaptureResult' }
         '200': { $ref: '#/components/responses/CaptureResult' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
@@ -455,6 +467,7 @@ paths:
                 rulesVersion: { type: string, const: v1.0 }
                 starterPolicyDigest: { type: string, const: 74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586 }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201':
           description: Original immutable receipt created.
           content:
@@ -492,6 +505,11 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    BodyTooLarge:
+      description: Request exceeds the 16 KiB limit.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
     FrozenTeam:
       description: Snapshot created on first admission (201) or replayed unchanged (200).
       content:

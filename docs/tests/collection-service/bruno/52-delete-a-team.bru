@@ -1,0 +1,23 @@
+meta {
+  name: Delete A team
+  type: http
+  seq: 52
+}
+
+delete {
+  url: {{public_url}}/api/v1/teams/{{team_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('Delete A team', function () {
+    expect(res.getStatus()).to.equal(204);
+    const b = res.getBody();
+    expect(b == null || String(b).length === 0).to.equal(true);
+  });
+}

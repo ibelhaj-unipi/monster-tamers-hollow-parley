@@ -18,13 +18,13 @@ public class Team {
 	@Id
 	private UUID id;
 
-	@Column(name = "player_id", nullable = false)
+	@Column(name = "player_id", nullable = false, updatable = false)
 	private UUID playerId;
 
 	@Column(nullable = false)
 	private String name;
 
-	@Column(name = "created_at", nullable = false)
+	@Column(name = "created_at", nullable = false, updatable = false)
 	private OffsetDateTime createdAt;
 
 	@Column(name = "updated_at", nullable = false)
@@ -34,7 +34,7 @@ public class Team {
 	@Column(name = "team_version", nullable = false)
 	private long teamVersion;
 
-	@Column(name = "rules_version", nullable = false)
+	@Column(name = "rules_version", nullable = false, updatable = false)
 	private String rulesVersion = "v1.0";
 
 	@Column(nullable = false)

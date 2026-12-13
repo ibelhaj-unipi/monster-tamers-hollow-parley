@@ -79,7 +79,9 @@ class CollectionMigrationCommandIntegrationTests {
 				FROM pg_class
 				WHERE relname = 'species' AND relnamespace = 'collection_service'::regnamespace
 				""")).isEqualTo(MIGRATION_USER);
-		assertThat(queryLong("SELECT count(*) FROM collection_service.flyway_schema_history")).isEqualTo(10L);
+		assertThat(queryLong("SELECT count(*) FROM collection_service.flyway_schema_history")).isEqualTo(11L);
+		assertRuntimeStatementDenied("UPDATE collection_service.team SET player_id = gen_random_uuid()");
+		assertRuntimeStatementDenied("UPDATE collection_service.team_member SET position = 1");
 		assertThat(queryLong("SELECT count(*) FROM collection_service.species")).isEqualTo(10L);
 		assertRoleCannotCreateRolesOrDatabases();
 		assertRuntimeStatementDenied("UPDATE collection_service.capture_receipt SET receipt = '{}'::jsonb");

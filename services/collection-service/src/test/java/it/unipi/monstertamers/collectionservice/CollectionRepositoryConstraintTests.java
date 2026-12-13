@@ -52,12 +52,17 @@ import it.unipi.monstertamers.collectionservice.collection.StarterGrantDtos;
 import it.unipi.monstertamers.collectionservice.collection.StarterGrantService;
 import it.unipi.monstertamers.collectionservice.collection.TeamService;
 import it.unipi.monstertamers.collectionservice.persistence.StarterGrantReceiptRepository;
+import it.unipi.monstertamers.collectionservice.collection.SpeciesCatalogueService;
+import it.unipi.monstertamers.collectionservice.collection.SpeciesDtos;
 
 class CollectionRepositoryConstraintTests extends CollectionDatabaseTest {
 	private static final String SNAPSHOT = "/internal/players/{playerId}/teams/{teamId}/snapshot";
 	private static final String GRANT = "/internal/players/{playerId}/monsters/grant";
 	@Autowired
 	private SpeciesRepository speciesRepository;
+
+	@Autowired
+	private SpeciesCatalogueService catalogue;
 
 	@Autowired
 	private OwnedMonsterRepository ownedMonsterRepository;
@@ -110,6 +115,54 @@ class CollectionRepositoryConstraintTests extends CollectionDatabaseTest {
 		org.mockito.Mockito.verify(onboardingSourceClient).read(playerId);
 		assertThat(starterGrantReceiptRepository.findByPlayerId(playerId)).isEmpty();
 		assertThat(ownedMonsterRepository.findAllByPlayerIdOrderByObtainedAtAsc(playerId)).isEmpty();
+	}
+
+	@Test
+	void catalogueCursorTraversesAllRowsOnceAndEndsOnAnExactPageBoundary() {
+		var first = catalogue.list(5, null);
+		assertThat(first.items()).hasSize(5);
+		assertThat(first.nextCursor()).isNotBlank();
+		var last = catalogue.list(5, first.nextCursor());
+		assertThat(last.items()).hasSize(5);
+		assertThat(last.nextCursor()).isNull();
+		var combined = java.util.stream.Stream.concat(first.items().stream(), last.items().stream()).toList();
+		assertThat(combined).isEqualTo(catalogue.list(100, null).items());
+		assertThat(combined).extracting(SpeciesDtos.SpeciesView::speciesId).isSorted().doesNotHaveDuplicates();
+		assertThat(catalogue.get(combined.getFirst().speciesId())).isEqualTo(combined.getFirst());
+		var empty = catalogue.list(1, SpeciesCatalogueService.encodeCursor(combined.getLast().speciesId()));
+		assertThat(empty.items()).isEmpty();
+		assertThat(empty.nextCursor()).isNull();
+		assertThatThrownBy(() -> catalogue.get(UUID.randomUUID())).isInstanceOfSatisfying(
+				ResponseStatusException.class, error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+	}
+
+	@Test
+	void rejectsMalformedCursorsAndLimitsInsteadOfReturningTheFirstPage() {
+		for (String cursor : List.of("", "###", "YQ", "x".repeat(65))) {
+			assertThatThrownBy(() -> catalogue.list(1, cursor)).isInstanceOfSatisfying(
+					ResponseStatusException.class, error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+		}
+		for (int limit : List.of(0, 101)) {
+			assertThatThrownBy(() -> catalogue.list(limit, null)).isInstanceOfSatisfying(
+					ResponseStatusException.class, error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+		}
+	}
+
+	@Test
+	void failedRenameCannotReplaceMembersAndForeignDeleteDoesNotAffectTheOwner() {
+		UUID player = UUID.randomUUID(), other = UUID.randomUUID();
+		var first = saveOwned(owned(player, mossgrum(), null));
+		var second = saveOwned(owned(player, quillwick(), null));
+		var original = teamService.create(player, "Falcons", List.of(first.getId()));
+		teamService.create(player, "Owls", List.of(second.getId()));
+		assertThatThrownBy(() -> teamService.update(player, original.teamId(), "OWLS", true,
+				List.of(second.getId()), true)).isInstanceOfSatisfying(ResponseStatusException.class,
+						error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+		assertThatThrownBy(() -> teamService.delete(other, original.teamId())).isInstanceOfSatisfying(
+				ResponseStatusException.class, error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+		assertThat(teamService.get(player, original.teamId())).isEqualTo(original);
+		assertThat(teamService.list(other).items()).isEmpty();
+		assertThat(teamService.list(player).items()).hasSize(2);
 	}
 
 	@Test
@@ -373,7 +426,9 @@ class CollectionRepositoryConstraintTests extends CollectionDatabaseTest {
 		Species species = mossgrum();
 		var first = saveOwned(owned(player, species, null));
 		var second = saveOwned(owned(player, quillwick(), null));
-		var team = teamService.create(player, "Moon Guard", List.of(first.getId(), second.getId()));
+		var saved = teamService.create(player, "Moon Guard", List.of(second.getId(), first.getId()));
+		var team = teamService.update(player, saved.teamId(), "Renamed", true, List.of(first.getId(), second.getId()), true);
+		assertThat(team.teamVersion()).isGreaterThan(saved.teamVersion());
 		String token = issuer.acting(READ, player);
 		mockMvc.perform(get(SNAPSHOT, player, team.teamId()).secure(true).header("Authorization", token))
 				.andExpect(status().isOk())

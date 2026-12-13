@@ -19,6 +19,10 @@ import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManager;
@@ -30,6 +34,8 @@ import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.Map;
 
 import it.unipi.monstertamers.collectionservice.api.ApiErrorWriter;
 
@@ -54,15 +60,29 @@ public class SecurityConfiguration {
 			@Value("${collection.security.team-snapshot-caller-azp:}") String snapshotCallerAzp,
 			@Value("${collection.security.team-snapshot-caller-sub:}") String snapshotCallerSubject) throws Exception {
 		var authenticationConverter = new JwtAuthenticationConverter();
+		authenticationConverter.setJwtGrantedAuthoritiesConverter(token -> authorities(token, publicAudience));
+		AuthorizationManager<RequestAuthorizationContext> browser = (authentication, context) ->
+				new AuthorizationDecision(authentication.get() instanceof JwtAuthenticationToken caller
+						&& (internalAudience.isBlank() || caller.getToken().getAudience() == null
+								|| !caller.getToken().getAudience().contains(internalAudience)));
 		var snapshotAccess = serviceAccess(publicAudience, internalAudience, snapshotCallerAzp,
 				snapshotCallerSubject, "collection:team-snapshot:read");
 		AuthenticationEntryPoint apiAuthenticationEntryPoint = (request, response, exception) -> errors.write(request,
 				response, org.springframework.http.HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication required.");
 		return http
 				.csrf(csrf -> csrf.disable())
+				.requestCache(cache -> cache.disable())
+				.addFilterAfter(new RequestSizeFilter(errors), AuthorizationFilter.class)
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(authorize -> authorize
 						.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+						.requestMatchers(HttpMethod.GET, "/api/v1/species", "/api/v1/species/*",
+								"/api/v1/species/*/image", "/api/v1/collection", "/api/v1/collection/*",
+								"/api/v1/teams", "/api/v1/teams/*").access(browser)
+						.requestMatchers(HttpMethod.PATCH, "/api/v1/collection/*").access(browser)
+						.requestMatchers(HttpMethod.POST, "/api/v1/teams").access(browser)
+						.requestMatchers(HttpMethod.PUT, "/api/v1/teams/*").access(browser)
+						.requestMatchers(HttpMethod.DELETE, "/api/v1/teams/*").access(browser)
 						.requestMatchers(HttpMethod.PUT, "/internal/v1/players/*/starter-grant")
 						.access((authentication, context) -> {
 							var authenticated = authentication.get();
@@ -101,8 +121,7 @@ public class SecurityConfiguration {
 										snapshotCallerSubject, "collection:capture:read"),
 								serviceAccess(publicAudience, internalAudience, receiptAzp,
 										receiptSubject, "collection:capture:read")))
-						.requestMatchers("/internal/**", "/api/v1/internal/**").denyAll()
-						.anyRequest().authenticated())
+						.anyRequest().denyAll())
 				.exceptionHandling(exceptions -> exceptions
 						.authenticationEntryPoint(apiAuthenticationEntryPoint)
 						.accessDeniedHandler((request, response, exception) -> errors.write(request, response,
@@ -116,6 +135,25 @@ public class SecurityConfiguration {
 							return authenticationConverter.convert(token);
 						})))
 				.build();
+	}
+
+	static Collection<GrantedAuthority> authorities(Jwt token, String audience) {
+		var authorities = new LinkedHashSet<>(new JwtGrantedAuthoritiesConverter().convert(token));
+		addRoles(authorities, token.getClaim("realm_access"));
+		if (token.getClaims().get("resource_access") instanceof Map<?, ?> clients) {
+			addRoles(authorities, clients.get(audience));
+		}
+		return authorities;
+	}
+
+	private static void addRoles(Collection<GrantedAuthority> authorities, Object access) {
+		if (access instanceof Map<?, ?> map && map.get("roles") instanceof Collection<?> roles) {
+			for (Object role : roles) {
+				if (role instanceof String name && name.matches("[a-zA-Z0-9._:-]{1,128}")) {
+					authorities.add(new SimpleGrantedAuthority("ROLE_" + name));
+				}
+			}
+		}
 	}
 
 	private static AuthorizationManager<RequestAuthorizationContext> serviceAccess(
@@ -164,7 +202,8 @@ public class SecurityConfiguration {
 	}
 
 	public static OAuth2TokenValidator<Jwt> tokenValidator(String issuer, String audience, Clock clock) {
-		OAuth2TokenValidator<Jwt> audienceValidator = token -> token.getAudience() != null && token.getAudience().contains(audience)
+		OAuth2TokenValidator<Jwt> audienceValidator = token -> !audience.isBlank()
+				&& token.getAudience() != null && token.getAudience().contains(audience)
 				? OAuth2TokenValidatorResult.success()
 				: failure("Required audience is missing");
 		return new DelegatingOAuth2TokenValidator<>(new JwtIssuerValidator(issuer),

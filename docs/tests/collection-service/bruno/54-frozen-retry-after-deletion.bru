@@ -1,0 +1,35 @@
+meta {
+  name: Frozen retry after deletion
+  type: http
+  seq: 54
+}
+
+post {
+  url: {{direct_url}}/internal/v1/team-snapshots
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{service_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "playerId": "{{player_id}}",
+    "teamId": "{{team_id}}",
+    "encounterId": "{{encounter_id}}",
+    "expectedTeamVersion": "{{version}}",
+    "rulesVersion": "v1.0"
+  }
+}
+
+tests {
+  test('Frozen retry after deletion', function () {
+    expect(res.getStatus()).to.equal(200);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(JSON.stringify(b) === get('snapshot')).to.equal(true);
+  });
+}

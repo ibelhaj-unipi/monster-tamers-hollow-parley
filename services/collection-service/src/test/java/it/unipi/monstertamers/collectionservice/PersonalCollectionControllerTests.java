@@ -34,6 +34,7 @@ import it.unipi.monstertamers.collectionservice.security.PlayerIdentityResolver;
 import it.unipi.monstertamers.collectionservice.security.SecurityConfiguration;
 
 @WebMvcTest(value = PersonalCollectionController.class, properties = {
+		"collection.security.internal-audience=service-internal",
 		"spring.security.oauth2.resourceserver.jwt.issuer-uri=https://identity.example.test/realm",
 		"spring.security.oauth2.resourceserver.jwt.jwk-set-uri=https://identity.example.test/jwks",
 		"spring.security.oauth2.resourceserver.jwt.audiences=collection-test"})
@@ -101,6 +102,39 @@ class PersonalCollectionControllerTests {
 		mockMvc.perform(patch("/api/v1/collection/" + MONSTER_ID).with(jwt())
 					.contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"bad\\nname\"}"))
 				.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void onlyExplicitBrowserMethodsAndPathsAreAvailable() throws Exception {
+		mockMvc.perform(get("/api/v1/unlisted").with(jwt())).andExpect(status().isForbidden());
+		mockMvc.perform(patch("/api/v1/collection").with(jwt())).andExpect(status().isForbidden());
+		mockMvc.perform(get("/api/v1/collection").with(jwt().jwt(token ->
+				token.audience(List.of("collection-test", "service-internal"))))).andExpect(status().isForbidden());
+		mockMvc.perform(get("/api/v1/collection/1-1-1-1-1").with(jwt())).andExpect(status().isBadRequest());
+		org.mockito.Mockito.verifyNoInteractions(identities, collection);
+	}
+
+	@Test
+	void rejectsAmbiguousAndUnsafeJsonBeforeLookup() throws Exception {
+		for (String body : List.of("{\"nickname\":\"a\",\"nickname\":\"b\"}",
+				"{\"nickname\":\"a\"} {}", "{\"nickname\":\"<script>\"}",
+				"{\"nickname\":\"bad\\u202ename\"}", "{\"nickname\":\"bad\\n\"}")) {
+			mockMvc.perform(patch("/api/v1/collection/" + MONSTER_ID).with(jwt())
+						.contentType(MediaType.APPLICATION_JSON).content(body))
+					.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+					.andExpect(jsonPath("$.trace").doesNotExist()).andExpect(jsonPath("$.exception").doesNotExist());
+		}
+		org.mockito.Mockito.verifyNoInteractions(identities, collection);
+	}
+
+	@Test
+	void rejectsOversizeBodyWithSafeCorrelationId() throws Exception {
+		mockMvc.perform(patch("/api/v1/collection/" + MONSTER_ID).with(jwt())
+					.header("X-Correlation-ID", "invalid value").contentType(MediaType.APPLICATION_JSON)
+					.content("x".repeat(16385)))
+				.andExpect(status().is(413)).andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"))
+				.andExpect(jsonPath("$.correlationId").value(org.hamcrest.Matchers.not("invalid value")));
+		org.mockito.Mockito.verifyNoInteractions(identities, collection);
 	}
 
 	@Test

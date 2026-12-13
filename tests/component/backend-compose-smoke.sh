@@ -89,6 +89,7 @@ services:
       - "$fixture/jwks:/run/jwks:ro"
   player-service:
     image: $project-player:local
+    networks: [probe]
     ports: ["127.0.0.1::8443"]
     environment:
       PLAYER_OIDC_ISSUER: $issuer
@@ -102,6 +103,7 @@ services:
     image: $project-player:local
   collection-service:
     image: $project-collection:local
+    networks: [probe]
     ports: ["127.0.0.1::8443"]
     environment:
       JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/smoke/trust.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
@@ -109,6 +111,8 @@ services:
       - "$fixture/backend-trust.p12:/run/smoke/trust.p12:ro"
   collection-migrator:
     image: $project-collection:local
+networks:
+  probe: {}
 EOF_PROBE
 
 "${compose[@]}" config --quiet
@@ -253,9 +257,13 @@ echo "Signed Collection catalogue request verified the stock JWKS pin with start
 
 test "$(database_query player 'SELECT count(*) FROM player_service.players')" = 0
 player_request new-identity-before-collection 404 GET /state -H "@$fixture/peer.headers"
-test "$(probe collection collection /api/v1/collection -H "@$fixture/peer.headers")" = 404
-jq -e '.code == "RESOURCE_NOT_FOUND"' "$fixture/response.json" >/dev/null
-test "$(probe collection collection /api/v1/team -H "@$fixture/peer.headers")" = 404
+personal_endpoints=(/api/v1/collection /api/v1/teams)
+for endpoint in "${personal_endpoints[@]}"; do
+  status=$(probe collection collection "$endpoint" -H "@$fixture/peer.headers")
+  echo "GET $endpoint for the unprovisioned peer returned HTTP $status."
+  test "$status" = 404
+  jq -e '.code == "RESOURCE_NOT_FOUND"' "$fixture/response.json" >/dev/null
+done
 player_request new-identity-after-collection 404 GET /state -H "@$fixture/peer.headers"
 test "$(database_query player 'SELECT count(*) FROM player_service.players')" = 0
 test "$(probe collection collection /api/v1/collection -H "@$fixture/collection-only.headers")" = 401
@@ -279,8 +287,12 @@ done
 test "$(database_query collection 'SELECT count(*) FROM collection_service.species')" = "$species_before"
 echo "Both databases retained migration history after restart. Collection catalogue rows persisted."
 player_lifecycle
-test "$(probe collection collection /api/v1/collection -H "@$fixture/owner.headers")" = 200
-jq -e '.items == []' "$fixture/response.json" >/dev/null
+for endpoint in "${personal_endpoints[@]}"; do
+  status=$(probe collection collection "$endpoint" -H "@$fixture/owner.headers")
+  echo "GET $endpoint for the provisioned owner returned HTTP $status."
+  test "$status" = 200
+  jq -e '.items == []' "$fixture/response.json" >/dev/null
+done
 
 collection_address=$("${compose[@]}" port collection-service 8443)
 collection_port=${collection_address##*:}

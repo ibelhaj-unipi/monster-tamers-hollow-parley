@@ -24,12 +24,12 @@ The [original 36-decision draft](hollow-parley-specification-draft.md), includin
 
 ## 2. Objective, journey and service ownership
 
-Hollow Parley is a negotiation-based monster-collection game. The core loop is prepare → encounter → result → progress: authenticate, choose a Charter once, receive fixed starters, prepare the saved ordered team, choose an unlocked tier and obtain a sighting, request one backend resolution, then inspect outcome, pending/applied rewards and immutable history.
+Hollow Parley is a negotiation-based monster-collection game. Players authenticate, choose a Charter once, receive fixed starters and save named teams. For each encounter they choose an unlocked tier, obtain a sighting, select a saved team and request one backend resolution. They can then inspect the outcome, pending or applied rewards and immutable history.
 
 | Owner | Authoritative state and responsibilities |
 |---|---|
 | Player — Iheb | Canonical identity/profile; one-time Charter; Standing/derived Rank; onboarding coordination; Standing settlement ledger |
-| Collection — Younes | Species catalogue; one owned entry per player/species; Bonds; one ordered team; actual capture/Bond decisions and bonus entitlements |
+| Collection — Younes | Species catalogue, one owned entry per player/species, Bonds, up to five named ordered teams, actual capture/Bond decisions and bonus entitlements |
 | Encounter — Kumar | Sightings/random draws; admission/gameplay gate; immutable snapshots/calculation/result/history; result sequence and durable settlement intents |
 | Gateway/Vue — Asad | Authenticated HTTPS entry, Keycloak integration, presentation of state/pending effects; no authoritative results or rewards |
 
@@ -84,7 +84,7 @@ Rank uses committed Player Standing; pending rewards do not predict an unlock. O
 
 ## 4. Saved teams, traits and exact calculation order
 
-Players may save up to five named, ordered teams; team names are unique per player. There is no active-team setting: each encounter references a `teamId`. A team contains one to three distinct owned monsters. The same owned monster may appear in several teams, but only once in each team. The first member is Lead. Collection validates count, distinctness, ownership and version when teams are written, and rechecks size and current ownership while creating a snapshot. Team edits affect future snapshots only.
+The [named-team change](../collection-service/named-team-review.md) was confirmed on 2026-12-13. Players may save up to five named, ordered teams. Names are unique per player ignoring case. Each encounter selects a `teamId` explicitly. There is no active-team setting. A team contains one to three distinct owned monsters. The same owned monster may appear in several teams, but only once in each team. The first member is Lead. Collection validates size, distinctness and ownership on writes. Admission checks the selected version and current membership before freezing a snapshot. Team edits affect future snapshots only.
 
 For each axis, a Lead contributes `floor(1.5 × baseAttribute)`; a non-Lead contributes its normal base attribute. Each member then adds `floor((Bond - 1) / 2)` to **each** axis. Bond bonus is never multiplied by Lead weighting. Bonds 1/2 give 0, 3/4 give 1, 5 gives 2.
 
@@ -233,7 +233,9 @@ IDs are opaque UUIDs; versions/digests nonempty strings; times UTC RFC3339. Base
 
 Errors are `{code,message,retryable,correlationId}`: 400 INVALID_REQUEST; 401 missing/invalid authentication; 403 wrong service/operation authority; uniform public404 RESOURCE_NOT_FOUND; 409 KEY_CONFLICT/VERSION_CONFLICT/CHARTER_ALREADY_SELECTED/GAMEPLAY_IN_PROGRESS/SIGHTING_UNAVAILABLE/RULESET_MISMATCH. SEQUENCE_GAP is409 with retryable=true; it is not a gameplay rejection. Approved-rule errors are422 TEAM_INVALID/NOT_READY; missing configuration/dependency is503 RULESET_UNAVAILABLE/DEPENDENCY_UNAVAILABLE. A technical error never becomes Rebuff.
 
-POST mutations require `Idempotency-Key`; immutable settlement PUTs use player/encounter identity, team PUT expected version and Charter PUT one-time semantic identity. Resource create201/exact replay200 returns the same immutable receipt; asynchronous start/onboarding create/replay202 returns the original acknowledgement. Replay lookup precedes mutable validation. Business-effect receipts continue deduplicating after HTTP-key expiry. List calls require positive `limit`, optional opaque `cursor`, and return `{items,nextCursor}`; history orders descending recordedAt/encounterId, catalogue/collection ascending speciesId. Numeric query/rate/retention limits are engineering configuration, not new game mechanics.
+The [saved-team API](../openapi/collection-service.yaml) returns `{items}` in creation order. Team creation takes `name` and ordered `monsterIds` without an idempotency key. Team edits take either or both fields and return an updated numeric `teamVersion`. Send that version as decimal text in `expectedTeamVersion` at encounter admission.
+
+Other POST mutations require `Idempotency-Key`. Immutable settlement PUTs use player/encounter identity and Charter PUT uses one-time semantic identity. Resource create201/exact replay200 returns the same immutable receipt; asynchronous start/onboarding create/replay202 returns the original acknowledgement. Replay lookup precedes mutable validation. Business-effect receipts continue deduplicating after HTTP-key expiry. Paginated list calls require positive `limit`, optional opaque `cursor`, and return `{items,nextCursor}`; history orders descending recordedAt/encounterId, catalogue/collection ascending speciesId. Numeric query/rate/retention limits are engineering configuration, not new game mechanics.
 
 ### 8.2 Species-unlock shapes
 
@@ -255,7 +257,7 @@ POST mutations require `Idempotency-Key`; immutable settlement PUTs use player/e
 | Collection / authenticated player | `GET /api/v1/collection/me` | 200 list of CollectionEntry; one entry/species |
 | Collection / authenticated player | `POST /api/v1/teams` | `{name,monsterIds}`; 201 named team;409 duplicate name or max five saved teams |
 | Collection / authenticated player | `GET /api/v1/teams`, `GET /api/v1/teams/{teamId}` | 200 caller-owned team list/detail |
-| Collection / authenticated player | `PUT /api/v1/teams/{teamId}` | Replace name and/or ordered `monsterIds`; 200 updated team;409 duplicate name or stale write |
+| Collection / authenticated player | `PUT /api/v1/teams/{teamId}` | Change the name, ordered `monsterIds` or both. Returns 200 with the updated team or 409 for a duplicate name. |
 | Collection / authenticated player | `DELETE /api/v1/teams/{teamId}` | 204 deleted caller-owned team |
 | Collection / Encounter service | `POST /internal/v1/team-snapshots` | `{encounterId,playerId,teamId,expectedTeamVersion,rulesVersion}`;201 snapshot;409 stale/invalid team or current ownership mismatch |
 | Player / Encounter service | `POST /internal/v1/player-snapshots` | `{encounterId,playerId,tier,rulesVersion}` + key;201 snapshot/replay200; require completed onboarding/Charter and chosen-tier eligibility against committed state |

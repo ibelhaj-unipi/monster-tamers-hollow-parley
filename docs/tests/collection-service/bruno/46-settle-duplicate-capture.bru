@@ -1,0 +1,40 @@
+meta {
+  name: Settle duplicate capture
+  type: http
+  seq: 46
+}
+
+put {
+  url: {{direct_url}}/internal/v1/encounter-captures/{{encounter_id}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{service_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "playerId": "{{player_id}}",
+    "encounterId": "{{encounter_id}}",
+    "resultSeq": "{{result_seq}}",
+    "resultDigest": "{{result_digest}}",
+    "rulesVersion": "v1.0",
+    "policyDigest": "{{policy_digest}}",
+    "outcome": "ACCORD",
+    "tier": 1,
+    "speciesId": "10000000-0000-4000-8000-000000000001"
+  }
+}
+
+tests {
+  test('Settle duplicate capture', function () {
+    expect(res.getStatus()).to.equal(201);
+    const env = key => bru.getEnvVar(key);
+    const b = res.getBody();
+    expect(b.encounterId === env('encounter_id') && b.playerId === env('player_id') && b.decision === 'DUPLICATE_BOND_INCREASE' && b.bondBefore === 1 && b.bondAfter === 2 && b.bonusEntitlement.standingAmount === '0' && !!b.receiptId).to.equal(true);
+    bru.setVar('receipt', JSON.stringify(b));
+  });
+}

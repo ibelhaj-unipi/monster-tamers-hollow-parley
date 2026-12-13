@@ -7,6 +7,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import it.unipi.monstertamers.collectionservice.security.ActingPlayer;
+import it.unipi.monstertamers.collectionservice.api.InputPolicy;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,9 +34,8 @@ public class MonsterGrantController {
 		}
 		String key = body.get("idempotencyKey").stringValue();
 		String rawId = body.get("speciesId").stringValue();
-		UUID speciesId = UUID.fromString(rawId);
-		if (!speciesId.toString().equalsIgnoreCase(rawId) || key.isBlank() || key.codePointCount(0, key.length()) > 255
-				|| key.codePoints().anyMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.SURROGATE)) {
+		UUID speciesId = InputPolicy.uuid(rawId);
+		if (key.isBlank() || key.codePointCount(0, key.length()) > 255 || !InputPolicy.printable(key)) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid speciesId or idempotencyKey");
 		}
 		var result = grants.grant(playerId, speciesId, key);

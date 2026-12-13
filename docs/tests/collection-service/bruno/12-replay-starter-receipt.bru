@@ -1,0 +1,33 @@
+meta {
+  name: Replay starter receipt
+  type: http
+  seq: 12
+}
+
+put {
+  url: {{direct_url}}/internal/v1/players/{{player_id}}/starter-grant
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{starter_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "grantId": "{{grant_id}}",
+    "rulesVersion": "v1.0",
+    "starterPolicyDigest": "{{starter_policy_digest}}"
+  }
+}
+
+tests {
+  test('Replay starter receipt', function () {
+    expect(res.getStatus()).to.equal(200);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(JSON.stringify(b) === get('starter_receipt')).to.equal(true);
+  });
+}
