@@ -1,0 +1,32 @@
+meta {
+  name: Replay Dunekit
+  type: http
+  seq: 42
+}
+
+post {
+  url: {{direct_url}}/internal/players/{{player_id}}/monsters/grant
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{service_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "speciesId": "10000000-0000-4000-8000-000000000004",
+    "idempotencyKey": "legacy-{{encounter_id}}"
+  }
+}
+
+tests {
+  test('Replay Dunekit', function () {
+    expect(res.getStatus()).to.equal(200);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(b.monsterId === get('reward_id')).to.equal(true);
+  });
+}

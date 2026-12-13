@@ -46,10 +46,10 @@ public class PersonalCollectionController {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only the nickname field may be changed");
 		}
 		JsonNode value = body.get("nickname");
-		if (!value.isNull() && !value.isTextual()) {
+		if (!value.isNull() && !value.isString()) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nickname must be a string or null");
 		}
-		String nickname = value.isNull() ? null : NicknamePolicy.sanitize(value.textValue());
+		String nickname = value.isNull() ? null : NicknamePolicy.sanitize(value.stringValue());
 		return collection.changeNickname(identities.resolve(caller), monsterId, nickname);
 	}
 }

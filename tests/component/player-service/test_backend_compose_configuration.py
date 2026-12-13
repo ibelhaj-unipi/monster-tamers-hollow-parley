@@ -128,6 +128,7 @@ class BackendComposeConfigurationTests(unittest.TestCase):
             )
 
     def test_databases_and_migrators_have_disjoint_internal_networks_and_volumes(self):
+        self.assertTrue(self.config["networks"]["backend"]["internal"])
         for name in ("player", "collection"):
             with self.subTest(service=name):
                 network = f"{name}-data"

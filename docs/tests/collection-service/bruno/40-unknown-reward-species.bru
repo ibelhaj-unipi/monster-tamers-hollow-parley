@@ -1,0 +1,31 @@
+meta {
+  name: Unknown reward species
+  type: http
+  seq: 40
+}
+
+post {
+  url: {{direct_url}}/internal/players/{{player_id}}/monsters/grant
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{service_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "speciesId": "00000000-0000-4000-8000-000000000000",
+    "idempotencyKey": "legacy-{{encounter_id}}"
+  }
+}
+
+tests {
+  test('Unknown reward species', function () {
+    expect(res.getStatus()).to.equal(404);
+    const b = res.getBody();
+    expect(b.code === 'RESOURCE_NOT_FOUND' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

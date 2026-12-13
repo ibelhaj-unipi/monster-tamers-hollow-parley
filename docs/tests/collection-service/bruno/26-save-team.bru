@@ -1,0 +1,37 @@
+meta {
+  name: Save team
+  type: http
+  seq: 26
+}
+
+post {
+  url: {{public_url}}/api/v1/teams
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "name": "Bruno A",
+    "monsterIds": [
+      "{{monster_id}}",
+      "{{second_id}}"
+    ]
+  }
+}
+
+tests {
+  test('Save team', function () {
+    expect(res.getStatus()).to.equal(201);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(!!b.teamId && b.valid && b.name === 'Bruno A' && b.monsterIds[0] === get('monster_id') && b.monsterIds[1] === get('second_id')).to.equal(true);
+    bru.setVar('team_id', b.teamId);
+    bru.setVar('first_version', String(b.teamVersion));
+  });
+}

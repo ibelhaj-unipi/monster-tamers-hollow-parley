@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 import it.unipi.monstertamers.collectionservice.config.TeamLimits;
+import it.unipi.monstertamers.collectionservice.api.InputPolicy;
 import it.unipi.monstertamers.collectionservice.persistence.OwnedMonster;
 
 @Component
@@ -31,7 +32,8 @@ public class TeamValidator {
 
 	public String validateName(String name) {
 		if (name == null) throw invalid("A team name is required");
-		String normalized = name.strip();
+		if (!InputPolicy.printable(name)) throw invalid("Invalid characters in team name");
+		String normalized = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFC).strip();
 		if (normalized.isEmpty() || normalized.codePointCount(0, normalized.length()) > limits.maxNameLength()
 				|| !namePattern.matcher(normalized).matches()) {
 			throw invalid("Team name does not meet the configured length or character rules");

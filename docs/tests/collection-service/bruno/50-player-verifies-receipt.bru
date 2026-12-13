@@ -1,0 +1,24 @@
+meta {
+  name: Player verifies receipt
+  type: http
+  seq: 50
+}
+
+get {
+  url: {{direct_url}}/internal/v1/encounter-captures/{{encounter_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{receipt_token}}
+}
+
+tests {
+  test('Player verifies receipt', function () {
+    expect(res.getStatus()).to.equal(200);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(JSON.stringify(b) === get('receipt')).to.equal(true);
+  });
+}

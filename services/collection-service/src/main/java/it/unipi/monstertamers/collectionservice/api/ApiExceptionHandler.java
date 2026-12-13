@@ -1,5 +1,10 @@
 package it.unipi.monstertamers.collectionservice.api;
 
+import java.beans.PropertyEditorSupport;
+import java.util.UUID;
+import org.springframework.web.bind.WebDataBinder;
+import org.springframework.web.bind.annotation.InitBinder;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
@@ -21,6 +26,14 @@ public class ApiExceptionHandler {
 	private final ApiErrorWriter errors;
 
 	public ApiExceptionHandler(ApiErrorWriter errors) { this.errors = errors; }
+
+	@InitBinder
+	void requireCanonicalIds(WebDataBinder binder) {
+		binder.registerCustomEditor(UUID.class, new PropertyEditorSupport() {
+			@Override
+			public void setAsText(String text) { setValue(InputPolicy.uuid(text)); }
+		});
+	}
 
 	@ExceptionHandler(ResponseStatusException.class)
 	ResponseEntity<ApiError> responseStatus(ResponseStatusException exception, HttpServletRequest request) {

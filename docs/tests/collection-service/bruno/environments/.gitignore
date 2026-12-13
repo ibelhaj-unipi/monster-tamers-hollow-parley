@@ -1,0 +1,3 @@
+*.bru
+!example.bru
+*.json

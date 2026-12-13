@@ -62,7 +62,7 @@ class EncounterComposeConfigurationTests(unittest.TestCase):
         self.assertEqual("encounter-postgres-data", next(v["source"] for v in volumes if v["type"] == "volume"))
         init = next(v for v in volumes if v["type"] == "bind")
         self.assertTrue(init["read_only"])
-        self.assertTrue(init["source"].endswith("services/encounter-service/db/encounter-init.sql"))
+        self.assertTrue(Path(init["source"]).as_posix().endswith("services/encounter-service/db/encounter-init.sql"))
 
     def test_migration_order_and_process_hardening(self):
         self.assertEqual("service_healthy", self.job["depends_on"]["encounter-postgres"]["condition"])

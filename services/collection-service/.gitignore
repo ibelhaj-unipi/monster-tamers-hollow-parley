@@ -1,4 +1,11 @@
 HELP.md
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.password
+/secrets/
 target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/

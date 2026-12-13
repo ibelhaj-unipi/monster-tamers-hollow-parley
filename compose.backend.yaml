@@ -272,6 +272,7 @@ networks:
   collection-data:
     internal: true
   backend:
+    internal: true
 
 volumes:
   collection-postgres-data:

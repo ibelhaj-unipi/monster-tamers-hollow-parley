@@ -15,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 
 import it.unipi.monstertamers.collectionservice.security.ActingPlayer;
+import it.unipi.monstertamers.collectionservice.api.InputPolicy;
 
 @RestController
 public class TeamSnapshotController {
@@ -51,8 +52,8 @@ public class TeamSnapshotController {
 			throw invalid("expectedTeamVersion must be a nonnegative integer");
 		}
 		JsonNode rulesVersionValue = body.get("rulesVersion");
-		if (!rulesVersionValue.isString() || rulesVersionValue.stringValue().isBlank()) {
-			throw invalid("rulesVersion must be a nonblank string");
+		if (!rulesVersionValue.isString() || !InputPolicy.validVersion(rulesVersionValue.stringValue())) {
+			throw invalid("Invalid rulesVersion");
 		}
 		var result = admissions.admit(playerId, teamId, encounterId, Long.parseLong(versionValue.asString()),
 				rulesVersionValue.stringValue());
@@ -61,14 +62,7 @@ public class TeamSnapshotController {
 
 	private static UUID uuid(JsonNode value) {
 		if (value == null || !value.isString()) throw invalid("Snapshot identifiers must be UUID strings");
-		try {
-			UUID parsed = UUID.fromString(value.stringValue());
-			if (!parsed.toString().equalsIgnoreCase(value.stringValue())) throw invalid("Snapshot identifiers must be UUID strings");
-			return parsed;
-		}
-		catch (IllegalArgumentException exception) {
-			throw invalid("Snapshot identifiers must be UUID strings");
-		}
+		return InputPolicy.uuid(value.stringValue());
 	}
 
 	private static ResponseStatusException invalid(String message) {
