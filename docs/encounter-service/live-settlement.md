@@ -7,8 +7,10 @@ Live settlement stays **off** until admission and settlement acceptance passes a
 1. Encounter unit and persistence checks (`sh ./mvnw -B verify` in `services/encounter-service`), including lease fencing, ordered settlement, retries and GET recovery after a lost acknowledgement.
 2. [Named teams and capture](../../tests/integration/collection-gameplay/README.md#2-named-teams-and-capture) with the player-bound token directory.
 3. [Encounter live admission and settlement](../../tests/integration/encounter-live/README.md): real Player and Collection snapshots, capture and Standing receipts, ordering, replay and recovery. Worker remains disabled in that check.
+4. [Engine and worker acceptance](workflow-acceptance.md): real admission/rules, persisted results, lost acknowledgements and worker process restart against real Player and Collection services.
+5. The Q7 issuance decision in #18/#58 and real identity-issued two-player credentials, including renewal after logout/restart. Controlled-issuer test results do not satisfy this production gate.
 
-Production issuance of player-bound service JWTs remains an identity decision. Until then, deploy only per-player files under the configured token directories (Compose mounts `ENCOUNTER_TOKEN_DIRECTORY` at `/run/encounter-auth` and points the service at the `collection` and `player` subdirectories):
+Production issuance of player-bound service JWTs remains an identity decision. Per-player files support controlled acceptance; the adapter does not mint or renew them. Compose mounts `ENCOUNTER_TOKEN_DIRECTORY` at `/run/encounter-auth` and points the service at the `collection` and `player` subdirectories:
 
 | Setting | Path pattern |
 | --- | --- |
