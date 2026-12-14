@@ -1,6 +1,6 @@
 # Encounter player-bound credentials — Q7 proposal
 
-Status: local proposal for Asad, Kumar and Iheb. Based on main `9396cd5` and identity PR #5 head `07a581c`. No issuance mechanism is approved or implemented by this document. [PR #55](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/pull/55) verifies the recipient contracts with a controlled issuer.
+Status: draft proposal for Asad, Kumar and Iheb, supporting [issue #18](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/issues/18) and identity PR #5. Based on main `9396cd5` and #5 head `07a581c`. No issuance mechanism is approved or implemented by this document. [PR #55](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/pull/55) verifies the recipient contracts with a controlled issuer.
 
 ## Decision to make
 
@@ -31,6 +31,8 @@ Current recipients enforce player binding, not a signed encounter-specific claim
 ## Encounter changes required after agreement
 
 [`ServiceCredentials.bearer(target, playerId)`](../../services/encounter-service/src/main/java/it/unipi/monstertamers/encounterservice/client/ServiceCredentials.java) has neither operation nor delegation context. [`FileServiceCredentials`](../../services/encounter-service/src/main/java/it/unipi/monstertamers/encounterservice/client/FileServiceCredentials.java) ignores `playerId` and reads one file per recipient. It cannot provide this multi-player protocol.
+
+Kumar's unmerged [candidate `4c0e01b`](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/commit/4c0e01bf5bfc049c0005d7286dbb1d8b7e2a66e0) adds per-player token directories and receipt recovery work. Its documentation still leaves production issuance as an identity decision. Those adapter changes can support controlled acceptance without replacing the Q7 issuance/delegation decision. This proposal does not review or certify that candidate's implementation or test results.
 
 Introduce an operation-aware credential request carrying the player and durable delegation/reservation context. Create/recover delegation before snapshot calls; persist its association with the operation and settlement work. Do not retain browser bearer tokens in those records. The four existing clients need these operation mappings:
 
