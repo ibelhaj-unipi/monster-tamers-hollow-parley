@@ -87,11 +87,11 @@ services:
       ENCOUNTER_OIDC_AUDIENCE: ${ENCOUNTER_OIDC_AUDIENCE:?Set ENCOUNTER_OIDC_AUDIENCE}
       ENCOUNTER_COLLECTION_ORIGIN: https://collection-service:8443
       ENCOUNTER_COLLECTION_CERTIFICATE: /run/tls/collection.pem
-      ENCOUNTER_COLLECTION_TOKEN_FILE: /run/encounter-auth/collection-token
+      ENCOUNTER_COLLECTION_TOKEN_DIRECTORY: /run/encounter-auth/collection
       ENCOUNTER_PLAYER_ORIGIN: https://player-service:8443
       ENCOUNTER_PLAYER_CERTIFICATE: /run/tls/player.pem
-      ENCOUNTER_PLAYER_TOKEN_FILE: /run/encounter-auth/player-token
-      # Keep live settlement off until Collection capture and player-bound tokens are agreed and verified.
+      ENCOUNTER_PLAYER_TOKEN_DIRECTORY: /run/encounter-auth/player
+      # Keep live settlement off until admission/settlement acceptance passes (see docs/encounter-service/live-settlement.md).
       ENCOUNTER_SETTLEMENT_WORKER_ENABLED: "false"
     volumes:
       - type: bind

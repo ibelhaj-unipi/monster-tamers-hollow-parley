@@ -81,19 +81,21 @@ class CollectionGameplayIT {
         request(peer, "POST", TEAMS, Map.of("name", "Moon Guard",
                 "monsterIds", List.of(peerStarters.get(0).path("monsterId").stringValue())), 201);
 
-        var tokenFile = provider.temp.resolve("encounter.jwt");
+        var tokenDirectory = Files.createDirectories(provider.temp.resolve("encounter-tokens"));
+        Files.writeString(tokenDirectory.resolve(bob.id() + ".jwt"), encounterToken(bob.id()));
+        Files.writeString(tokenDirectory.resolve(alice.id() + ".jwt"), encounterToken(alice.id()));
         var remote = new EncounterProperties.Remote(provider.origin, harness.collectionTls.certificate().toString(),
-                tokenFile.toString());
+                "", tokenDirectory.toString());
         var properties = new EncounterProperties("v1.0", "v1.0", POLICY, remote, null, null, 120);
         var credentials = new FileServiceCredentials(properties);
         var snapshots = new HttpTeamSnapshotClient(properties, credentials);
         var captures = new HttpCaptureClient(properties, credentials);
         UUID encounter = UUID.randomUUID();
         var admission = new TeamSnapshotRequest(encounter, alice.id(), teamId, version, "v1.0");
-        Files.writeString(tokenFile, encounterToken(bob.id()));
+        Files.writeString(tokenDirectory.resolve(alice.id() + ".jwt"), encounterToken(bob.id()));
         assertThatThrownBy(() -> snapshots.snapshot(admission))
                 .isInstanceOfSatisfying(RemoteCallException.class, error -> assertThat(error.status()).isEqualTo(403));
-        Files.writeString(tokenFile, encounterToken(alice.id()));
+        Files.writeString(tokenDirectory.resolve(alice.id() + ".jwt"), encounterToken(alice.id()));
         TeamSnapshot frozen = snapshots.snapshot(admission);
         assertThat(frozen.playerId()).isEqualTo(alice.id());
         assertThat(frozen.members()).extracting(TeamSnapshot.Member::bond).containsExactly(1, 1);
@@ -106,20 +108,22 @@ class CollectionGameplayIT {
                 .isInstanceOfSatisfying(RemoteCallException.class, error -> assertThat(error.status()).isEqualTo(409));
         var command = new CaptureCommand(alice.id(), encounter, "1", Json.sha256(encounter.toString()),
                 "v1.0", POLICY, "ACCORD", 1, species);
-        Files.writeString(tokenFile, encounterToken(bob.id()));
+        Files.writeString(tokenDirectory.resolve(alice.id() + ".jwt"), encounterToken(bob.id()));
         assertThatThrownBy(() -> captures.put(command))
                 .isInstanceOfSatisfying(RemoteCallException.class, error -> assertThat(error.status()).isEqualTo(403));
-        Files.writeString(tokenFile, encounterToken(alice.id()));
+        Files.writeString(tokenDirectory.resolve(alice.id() + ".jwt"), encounterToken(alice.id()));
         var receipt = captures.put(command);
         assertThat(receipt.playerId()).isEqualTo(alice.id());
         assertThat(receipt.decision()).isEqualTo("DUPLICATE_BOND_INCREASE");
         assertThat(receipt.bondBefore()).isEqualTo(1);
         assertThat(receipt.bondAfter()).isEqualTo(2);
+        assertThat(captures.get(encounter, alice.id())).isEqualTo(receipt);
 
         provider.stopProvider();
         provider.startProvider();
         assertThat(snapshots.snapshot(admission)).isEqualTo(frozen);
         assertThat(captures.put(command)).isEqualTo(receipt);
+        assertThat(captures.get(encounter, alice.id())).isEqualTo(receipt);
         var next = snapshots.snapshot(new TeamSnapshotRequest(UUID.randomUUID(), alice.id(), teamId,
                 Long.toString(updated.path("teamVersion").longValue()), "v1.0"));
         assertThat(next.collectionAppliedResultSeq()).isEqualTo("1");
@@ -170,7 +174,7 @@ class CollectionGameplayIT {
         var claims = new JWTClaimsSet.Builder().issuer(harness.issuer).subject("encounter-account")
                 .audience(List.of("collection-service", "collection-service-internal"))
                 .claim("azp", "encounter-service").claim("player_id", player.toString())
-                .claim("scope", "collection:team-snapshot:read collection:capture:write")
+                .claim("scope", "collection:team-snapshot:read collection:capture:write collection:capture:read")
                 .issueTime(new Date()).expirationTime(new Date(System.currentTimeMillis() + 300_000)).build();
         var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(harness.signing.getKeyID()).build(), claims);
         token.sign(new RSASSASigner(harness.signing));

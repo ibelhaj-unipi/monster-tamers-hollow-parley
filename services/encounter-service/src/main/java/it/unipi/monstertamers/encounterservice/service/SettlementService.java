@@ -25,6 +25,7 @@ import tools.jackson.core.JacksonException;
 /**
  * Ordered, retryable settlement (rules section 7.2, C1-E3): PUT the immutable capture command to Collection, persist its
  * receipt, PUT the standing command that cites the receipt digest to Player, persist that receipt and mark RECONCILED.
+ * A retryable PUT failure recovers via GET when the recipient already committed and the acknowledgement was lost.
  * Outages leave the intent PENDING; contradictory or conflicting answers go to REQUIRES_REVIEW instead of blind retry.
  * Settlement never alters the gameplay result or the already-released gameplay gate.
  * <p>
@@ -131,7 +132,7 @@ public class SettlementService {
 	private SettlementIntent collect(SettlementIntent intent) {
 		CaptureCommand command = Json.MAPPER.treeToValue(Json.MAPPER.readTree(intent.captureCommandJson()),
 				CaptureCommand.class);
-		CollectionReceipt receipt = capture.put(command);
+		CollectionReceipt receipt = collectReceipt(command);
 		if (!bound(command, receipt)) {
 			throw new ReviewRequiredException("RECEIPT_MISMATCH");
 		}
@@ -158,6 +159,27 @@ public class SettlementService {
 		return savedIntent;
 	}
 
+	/**
+	 * Prefer PUT; on a retryable failure recover via GET in case Collection already committed and the ACK was lost.
+	 * A definitive rejection is never recovered this way.
+	 */
+	private CollectionReceipt collectReceipt(CaptureCommand command) {
+		try {
+			return capture.put(command);
+		}
+		catch (RemoteCallException error) {
+			if (!error.retryable()) {
+				throw error;
+			}
+			try {
+				return capture.get(command.encounterId(), command.playerId());
+			}
+			catch (RemoteCallException ignored) {
+				throw error;
+			}
+		}
+	}
+
 	/** E2/E3: PUT the standing command, persist Player's receipt and mark RECONCILED. */
 	private void reconcile(SettlementIntent intent) {
 		if (intent.standingCommandJson() == null) {
@@ -165,7 +187,7 @@ public class SettlementService {
 		}
 		StandingCommand command = Json.MAPPER.treeToValue(Json.MAPPER.readTree(intent.standingCommandJson()),
 				StandingCommand.class);
-		StandingReceipt receipt = standing.put(command);
+		StandingReceipt receipt = standingReceipt(command);
 		if (!command.encounterId().equals(receipt.encounterId()) || !command.playerId().equals(receipt.playerId())
 				|| !command.resultSeq().equals(receipt.resultSeq())
 				|| !command.resultDigest().equals(receipt.resultDigest())
@@ -177,6 +199,26 @@ public class SettlementService {
 				.saveStandingReceiptAndReconcile(intent.encounterId(), intent.leaseId(), Json.write(Json.tree(receipt)))));
 		if (!saved) {
 			throw new StaleClaimException();
+		}
+	}
+
+	/**
+	 * Prefer PUT; on a retryable failure recover via GET in case Player already committed and the ACK was lost.
+	 */
+	private StandingReceipt standingReceipt(StandingCommand command) {
+		try {
+			return standing.put(command);
+		}
+		catch (RemoteCallException error) {
+			if (!error.retryable()) {
+				throw error;
+			}
+			try {
+				return standing.get(command.encounterId(), command.playerId());
+			}
+			catch (RemoteCallException ignored) {
+				throw error;
+			}
 		}
 	}
 

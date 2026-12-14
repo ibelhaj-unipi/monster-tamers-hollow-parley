@@ -505,6 +505,31 @@ class EncounterPersistenceIntegrationTests {
 	}
 
 	@Test
+	void settlementRecoversLostAcknowledgementsViaGetBeforeRequiringAnotherPut() {
+		PlayerContext player = player(1);
+		Sighting sighting = openSighting(player, SpeciesCatalog.DUNEKIT, 1, new Stats(0, 0, 0));
+		stubSnapshots(player, 1, SpeciesCatalog.MOSSGRUM, SpeciesCatalog.QUILLWICK, SpeciesCatalog.GLIMMOTH);
+		UUID encounterId = encounterService.admit(player, "lost-ack", admitRequest(sighting)).encounterId();
+		JsonNodeCommand command = captureOf(encounterId);
+		CollectionReceipt receipt = receiptFor(command);
+		StandingReceipt standing = new StandingReceipt(UUID.randomUUID(), command.playerId, encounterId, command.resultSeq,
+				command.resultDigest, receipt.receiptId(), ReceiptDigests.collectionReceipt(receipt),
+				receipt.bonusEntitlement().entitlementId(), "10", "0", "10", "0", "10", 1, UUID.randomUUID(),
+				"2026-12-08T00:00:01Z");
+
+		doThrow(RemoteCallException.unavailable()).when(capturePort).put(any());
+		doReturn(receipt).when(capturePort).get(encounterId, player.playerId());
+		doThrow(RemoteCallException.unavailable()).when(standingPort).put(any());
+		doReturn(standing).when(standingPort).get(encounterId, player.playerId());
+
+		assertThat(settlementService.processOne(encounterId)).isEqualTo(SettlementService.Result.RECONCILED);
+		verify(capturePort).get(encounterId, player.playerId());
+		verify(standingPort).get(encounterId, player.playerId());
+		assertThat(jdbc.queryForObject("SELECT effects_status FROM encounter_service.encounters WHERE encounter_id = ?",
+				String.class, encounterId)).isEqualTo("RECONCILED");
+	}
+
+	@Test
 	void settlementStaysPendingWhileCollectionIsUnavailableThenReconcilesWithReceipts() {
 		PlayerContext player = player(1);
 		Sighting sighting = openSighting(player, SpeciesCatalog.DUNEKIT, 1, new Stats(0, 0, 0));

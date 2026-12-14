@@ -20,11 +20,16 @@ public record EncounterProperties(
 		}
 	}
 
-	/** Remote service origin; blank origin means the dependency is not configured (technical 503, never Rebuff). */
-	public record Remote(String origin, String certificate, String tokenFile) {
+	/**
+	 * Remote service origin; blank origin means the dependency is not configured (technical 503, never Rebuff).
+	 * Prefer {@code tokenDirectory} with {@code <playerId>.jwt} files for player-bound credentials; {@code tokenFile}
+	 * remains a single-file fixture fallback.
+	 */
+	public record Remote(@DefaultValue("") String origin, @DefaultValue("") String certificate,
+			@DefaultValue("") String tokenFile, @DefaultValue("") String tokenDirectory) {
 	}
 
-	public record Settlement(@DefaultValue("true") boolean workerEnabled, @DefaultValue("5000") long intervalMillis,
+	public record Settlement(@DefaultValue("false") boolean workerEnabled, @DefaultValue("5000") long intervalMillis,
 			@DefaultValue("10") int batchSize) {
 	}
 

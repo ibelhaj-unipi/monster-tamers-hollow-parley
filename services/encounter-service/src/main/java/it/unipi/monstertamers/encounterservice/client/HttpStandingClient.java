@@ -1,12 +1,14 @@
 package it.unipi.monstertamers.encounterservice.client;
 
+import java.util.UUID;
+
 import org.springframework.stereotype.Component;
 
 import it.unipi.monstertamers.encounterservice.EncounterProperties;
 import it.unipi.monstertamers.encounterservice.Json;
 import tools.jackson.databind.JsonNode;
 
-/** Client for Player's implemented PUT /internal/v1/encounter-standing/{encounterId}. */
+/** Client for Player's PUT/GET /internal/v1/encounter-standing/{encounterId}. */
 @Component
 public class HttpStandingClient implements StandingPort {
 
@@ -24,6 +26,17 @@ public class HttpStandingClient implements StandingPort {
 		RemoteHttp.Response response = http.send("PUT", "/internal/v1/encounter-standing/" + command.encounterId(),
 				"Bearer " + token, null, Json.tree(command));
 		if (response.status() != 200 && response.status() != 201) {
+			throw RemoteHttp.failure(response);
+		}
+		return parse(Wire.object(response.body()));
+	}
+
+	@Override
+	public StandingReceipt get(UUID encounterId, UUID playerId) {
+		String token = credentials.bearer(ServiceCredentials.PLAYER, playerId);
+		RemoteHttp.Response response = http.send("GET", "/internal/v1/encounter-standing/" + encounterId,
+				"Bearer " + token, null, null);
+		if (response.status() != 200) {
 			throw RemoteHttp.failure(response);
 		}
 		return parse(Wire.object(response.body()));
