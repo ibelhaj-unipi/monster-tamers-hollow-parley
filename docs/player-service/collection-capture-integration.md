@@ -41,10 +41,29 @@ The independent **Player–Collection capture receipt contract** CI job runs thi
 | Capture allocation | `PUT /internal/v1/encounter-captures/{encounterId}` is implemented. Writes require the configured Encounter caller, both Collection audiences, `collection:capture:write` and matching signed `player_id`. |
 | Receipt verification | `GET` on the same path accepts the configured Player receipt-read identity with `collection:capture:read`; that read-only identity is not player-bound. Player compares the persisted receipt with its command before applying Standing. |
 | Team admission | `POST /internal/v1/team-snapshots` requires `teamId`, `expectedTeamVersion` and `collection:team-snapshot:read`. Encounter admission now also requires `teamId`. |
-| Public teams | Main now exposes named teams at `/api/v1/teams` and `/{teamId}`. The pending Gateway/Vue demo still uses `/api/v1/teams/me`; its routes and requests need reconciliation. Confirm the multiple-team gameplay change with the service owners. |
+| Public teams | Main exposes named teams at `/api/v1/teams` and `/{teamId}`. The [approved named-team agreement](../collection-service/named-team-review.md) records the gameplay decision. Support PR #57 reconciles Gateway/Vue on the #48/#47 stack; those changes remain unmerged. |
 | Production credentials | The production mechanism for issuing player-bound service JWTs remains an identity-policy decision. The fixture demonstrates required claims without selecting an issuance mechanism. |
 | Authoritative result lookup | Collection currently accepts a signed Encounter command. An additional authoritative Encounter result lookup remains a contract decision; this test does not claim to implement it. |
 
 Keep live Encounter settlement disabled until the production credential contract and remaining service integration are verified. Preserve signed player binding and existing TLS validation during reconciliation.
 
 See the [Encounter credential handoff](encounter-credentials.md) for the current route/scope matrix, issuance decision and activation acceptance checks.
+
+## Verified main reconciliation — 14 December 2026
+
+Local branch `test/receipt-contract-reconciliation` additively merges main `9396cd5` into PR #55 head `571b16b` in merge commit `d03a86a`. The single conflict was in the backend smoke test. Main's expanded `/api/v1/collection` and `/api/v1/teams` loop was retained, including the 404/error-code checks and confirmation that reads do not provision a Player. Production source, migrations and OpenAPI remain identical to main.
+
+| Check | Result |
+| --- | --- |
+| Player regressions | 111 passed |
+| Player HTTPS profile, reward and onboarding Postman suites | All three passed with signed JWTs |
+| Collection Maven verification | 123 passed |
+| Real Player–Collection capture receipt fixture | Passed, including concurrency, immutable replay, authorization and service restart recovery |
+| Player and Collection SpotBugs | No findings |
+| Python configuration checks / Compose resolution | 20 passed / valid |
+| Player, Collection, starter-consumer and Encounter OpenAPI | All four valid |
+| Workflow lint/parity, shell syntax and secret scan | Passed |
+
+The first parallel run exhausted this host's VFS Docker storage. After removing unused rehearsal artifacts and running services sequentially, database checks passed. The first opt-in Player run also lacked the local Newman executable path; all three suites passed with `-Dplayer.newman=/workspace/tools/newman/node_modules/.bin/newman`. Those failed attempts remain recorded separately from the successful reruns.
+
+This verifies the local reconciliation, not a new hosted CI run. Published #55 is unchanged and still needs a separately authorized additive update and hosted verification. The controlled issuer does not resolve production Encounter credential issuance or prove the browser gameplay loop.
