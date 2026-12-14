@@ -66,4 +66,4 @@ Local branch `test/receipt-contract-reconciliation` additively merges main `9396
 
 The first parallel run exhausted this host's VFS Docker storage. After removing unused rehearsal artifacts and running services sequentially, database checks passed. The first opt-in Player run also lacked the local Newman executable path; all three suites passed with `-Dplayer.newman=/workspace/tools/newman/node_modules/.bin/newman`. Those failed attempts remain recorded separately from the successful reruns.
 
-This verifies the local reconciliation, not a new hosted CI run. Published #55 is unchanged and still needs a separately authorized additive update and hosted verification. The controlled issuer does not resolve production Encounter credential issuance or prove the browser gameplay loop.
+These are local verification results. Check PR #55's hosted CI for its published head before merging. The controlled issuer does not resolve production Encounter credential issuance or prove the browser gameplay loop.
