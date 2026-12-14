@@ -63,7 +63,7 @@ class PlayerRewardLiveTests {
                 .withEnv("PLAYER_DB_RUNTIME_USER", "player_runtime")
                 .withEnv("PLAYER_DB_RUNTIME_PASSWORD", password)
                 .withCreateContainerCmdModifier(command -> command.withUser("postgres"))
-                .withCopyFileToContainer(MountableFile.forHostPath(Path.of("../../infrastructure/postgres/player-init.sql").toAbsolutePath()),
+                .withCopyFileToContainer(MountableFile.forHostPath(Path.of("../../infrastructure/postgres/player-init.sql").toAbsolutePath(), 0644),
                         "/docker-entrypoint-initdb.d/10-player.sql")) {
             Path store = temporary.resolve("server.p12");
             Path certificate = temporary.resolve("server.pem");

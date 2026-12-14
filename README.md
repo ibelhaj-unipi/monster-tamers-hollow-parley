@@ -45,6 +45,8 @@ The Maven tests that use Testcontainers require a Docker daemon that Testcontain
 
 ## Continuous integration
 
+The independent [Player–Collection capture receipt contract](docs/player-service/collection-capture-integration.md) runs both real services over verified HTTPS with separate databases. It checks signed player binding, receipt consumption, replay, concurrency and recovery after Collection restarts.
+
 The CI workflow runs on pull request events and on pushes to `main`. The Player job uses Ubuntu 24.04 and Java 21 Temurin to run the Maven and component tests shown above, plus the pinned SpotBugs check:
 
 ```sh
