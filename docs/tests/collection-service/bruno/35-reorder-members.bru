@@ -1,0 +1,35 @@
+meta {
+  name: Reorder members
+  type: http
+  seq: 35
+}
+
+put {
+  url: {{public_url}}/api/v1/teams/{{team_id}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "monsterIds": [
+      "{{second_id}}",
+      "{{monster_id}}"
+    ]
+  }
+}
+
+tests {
+  test('Reorder members', function () {
+    expect(res.getStatus()).to.equal(200);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(b.name === 'Bruno A' && b.valid && b.monsterIds[0] === get('second_id') && b.teamVersion > Number(get('first_version'))).to.equal(true);
+    bru.setVar('version', String(b.teamVersion));
+  });
+}

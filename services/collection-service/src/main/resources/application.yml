@@ -1,4 +1,23 @@
 spring:
+  web:
+    error:
+      include-exception: false
+      include-message: never
+      include-stacktrace: never
+      include-binding-errors: never
+      include-path: never
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      fail-on-reading-dup-tree-key: true
+      fail-on-trailing-tokens: true
+  servlet:
+    multipart:
+      enabled: false
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
   application:
     name: collection-service
   datasource:
@@ -54,7 +73,22 @@ collection:
 
 server:
   port: 8443
+  tomcat:
+    max-http-form-post-size: 16KB
+    max-swallow-size: 16KB
   ssl:
     enabled: true
+    enabled-protocols: TLSv1.3,TLSv1.2
+---
+spring.config.activate.on-profile: "!pkcs12"
+server:
+  ssl:
     certificate: ${COLLECTION_TLS_CERTIFICATE:/run/secrets/collection-tls-cert}
     certificate-private-key: ${COLLECTION_TLS_PRIVATE_KEY:/run/secrets/collection-tls-key}
+---
+spring.config.activate.on-profile: pkcs12
+server:
+  ssl:
+    key-store: ${COLLECTION_TLS_KEYSTORE:file:/run/secrets/collection.p12}
+    key-store-type: PKCS12
+    key-store-password: ${COLLECTION_TLS_KEYSTORE_PASSWORD}

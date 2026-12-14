@@ -1,0 +1,24 @@
+meta {
+  name: Species SVG
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{public_url}}/api/v1/species/10000000-0000-4000-8000-000000000001/image
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('Species SVG', function () {
+    expect(res.getStatus()).to.equal(200);
+    const contentType = res.getHeader('content-type');
+    const b = res.getBody();
+    expect(String(b).includes('<svg') && contentType.includes('image/svg+xml')).to.equal(true);
+  });
+}

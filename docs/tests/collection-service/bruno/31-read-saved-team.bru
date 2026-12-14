@@ -1,0 +1,24 @@
+meta {
+  name: Read saved team
+  type: http
+  seq: 31
+}
+
+get {
+  url: {{public_url}}/api/v1/teams/{{team_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('Read saved team', function () {
+    expect(res.getStatus()).to.equal(200);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(b.teamId === get('team_id') && b.name === 'Bruno A').to.equal(true);
+  });
+}

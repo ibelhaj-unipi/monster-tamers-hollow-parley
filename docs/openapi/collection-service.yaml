@@ -2,13 +2,19 @@ openapi: 3.1.0
 info:
   title: Monster Tamers Collection Service API
   version: 1.0.0
+  x-springdoc-version: '3.2.0'
   description: >-
     Authenticated catalogue, collection and team routes plus internal service operations.
+    JSON requests accept one object with unique, documented fields. The maximum body
+    size is 16384 bytes. Oversized requests return 413 PAYLOAD_TOO_LARGE.
     The public gateway must never route or rewrite requests to /internal.
-    Personal collection routes forward the validated
+    Personal collection and team routes forward the validated
     caller JWT to Player GET /api/v1/players/me/state to obtain the canonical playerId.
     Starter grants are triggered by Player after durable onboarding, never by a
     public player client.
+    GET and DELETE reject nonempty bodies. Error responses include a correlationId.
+    To reuse a correlation ID, supply X-Correlation-ID matching [A-Za-z0-9._:-]{1,128}.
+    Example IDs, timestamps and result digests are illustrative. Use real server values on retries.
 servers:
   - url: https://collection-service:8443
 paths:
@@ -16,11 +22,18 @@ paths:
     get:
       operationId: health
       summary: Read service health
+      description: Anonymous GET. A malformed bearer token still fails authentication.
+      security: []
       responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: Service is responding.
           content:
             application/json:
+              example:
+                status: 'UP'
               schema:
                 type: object
                 required: [status]
@@ -30,13 +43,15 @@ paths:
     get:
       operationId: listSpecies
       summary: List species in speciesId order
+      description: Send a positive limit. Pass nextCursor unchanged on the next request and stop when it is null.
       security:
         - bearerJwt: []
       parameters:
         - name: limit
           in: query
           required: true
-          description: Maximum is controlled by COLLECTION_CATALOGUE_MAX_LIMIT (default 100; configured maximum 500).
+          description: COLLECTION_CATALOGUE_MAX_LIMIT defaults to 100 and can be set up to 500.
+          example: 1
           schema: { type: integer, minimum: 1, maximum: 500 }
         - name: cursor
           in: query
@@ -44,10 +59,28 @@ paths:
           description: Opaque URL-safe cursor returned by the prior page.
           schema: { type: string, maxLength: 64 }
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: One cursor page of catalogue entries.
           content:
             application/json:
+              example:
+                items:
+                  - speciesId: '10000000-0000-4000-8000-000000000001'
+                    speciesVersion: 'v1.0'
+                    name: 'Mossgrum'
+                    imageUrl: '/api/v1/species/10000000-0000-4000-8000-000000000001/image'
+                    baseAttributes:
+                      force: 6
+                      cunning: 2
+                      empathy: 4
+                    habitat: 'MARSH'
+                    trait:
+                      kind: 'STEADFAST'
+                      axis: null
+                    rarity: 'COMMON'
+                nextCursor: 'EAAAAAAAQACAAAAAAAAAAQ'
               schema:
                 type: object
                 required: [items, nextCursor]
@@ -67,10 +100,26 @@ paths:
       parameters:
         - $ref: '#/components/parameters/SpeciesId'
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: Species definition.
           content:
             application/json:
+              example:
+                speciesId: '10000000-0000-4000-8000-000000000001'
+                speciesVersion: 'v1.0'
+                name: 'Mossgrum'
+                imageUrl: '/api/v1/species/10000000-0000-4000-8000-000000000001/image'
+                baseAttributes:
+                  force: 6
+                  cunning: 2
+                  empathy: 4
+                habitat: 'MARSH'
+                trait:
+                  kind: 'STEADFAST'
+                  axis: null
+                rarity: 'COMMON'
               schema: { $ref: '#/components/schemas/Species' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -84,8 +133,10 @@ paths:
       parameters:
         - $ref: '#/components/parameters/SpeciesId'
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
-          description: Generated SVG placeholder; cached for one day.
+          description: Species SVG cached for one day.
           headers:
             Cache-Control:
               schema: { type: string, example: 'max-age=86400, public' }
@@ -101,13 +152,20 @@ paths:
     get:
       operationId: getMyCollection
       summary: List the authenticated player's owned monsters
+      description: An existing player with no monsters receives an empty list. Missing Player state returns 404 without provisioning.
       security:
         - bearerJwt: []
       responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: The caller's collection with species details embedded.
           content:
             application/json:
+              example:
+                items: []
               schema: { $ref: '#/components/schemas/Collection' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
@@ -119,14 +177,36 @@ paths:
         schema: { type: string, format: uuid }
     get:
       operationId: getMyMonster
-      summary: Read an owned monster; other players' monsters are indistinguishable from missing IDs
+      summary: Read an owned monster
+      description: An unknown monster and another player's monster both return 404.
       security:
         - bearerJwt: []
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: The caller-owned monster.
           content:
             application/json:
+              example:
+                monsterId: '20000000-0000-4000-8000-000000000002'
+                nickname: null
+                bond: 1
+                obtainedAt: '2026-12-10T12:00:00Z'
+                species:
+                  speciesId: '10000000-0000-4000-8000-000000000001'
+                  speciesVersion: 'v1.0'
+                  name: 'Mossgrum'
+                  imageUrl: '/api/v1/species/10000000-0000-4000-8000-000000000001/image'
+                  baseAttributes:
+                    force: 6
+                    cunning: 2
+                    empathy: 4
+                  habitat: 'MARSH'
+                  trait:
+                    kind: 'STEADFAST'
+                    axis: null
+                  rarity: 'COMMON'
               schema: { $ref: '#/components/schemas/OwnedMonster' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -134,24 +214,58 @@ paths:
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
     patch:
       operationId: updateMyMonsterNickname
-      summary: Change or clear the nickname; no other monster property is writable
+      summary: Change or clear the nickname
+      description: Only nickname is writable. An attempt to set Bond or species returns 400.
       security:
         - bearerJwt: []
       requestBody:
         required: true
         content:
           application/json:
+            example:
+              nickname: 'Moss'
             schema:
               type: object
               additionalProperties: false
               required: [nickname]
               properties:
-                nickname: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+                nickname:
+                  type: [string, 'null']
+                  minLength: 1
+                  maxLength: 80
+                  description: Trimmed NFC text without control or format characters, line separators or angle brackets. Null clears the name.
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: The monster changed during the nickname update. Refresh the owned monster before retrying.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example: { code: KEY_CONFLICT, message: The request conflicts with existing state., retryable: false, correlationId: demo-42 }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: Updated owned monster.
           content:
             application/json:
+              example:
+                monsterId: '20000000-0000-4000-8000-000000000002'
+                nickname: 'Moss'
+                bond: 1
+                obtainedAt: '2026-12-10T12:00:00Z'
+                species:
+                  speciesId: '10000000-0000-4000-8000-000000000001'
+                  speciesVersion: 'v1.0'
+                  name: 'Mossgrum'
+                  imageUrl: '/api/v1/species/10000000-0000-4000-8000-000000000001/image'
+                  baseAttributes:
+                    force: 6
+                    cunning: 2
+                    empathy: 4
+                  habitat: 'MARSH'
+                  trait:
+                    kind: 'STEADFAST'
+                    axis: null
+                  rarity: 'COMMON'
               schema: { $ref: '#/components/schemas/OwnedMonster' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -161,13 +275,20 @@ paths:
     get:
       operationId: listMyTeams
       summary: List the authenticated player's saved teams
+      description: An existing player with no teams receives an empty list. Missing Player state returns 404 without provisioning.
       security:
         - bearerJwt: []
       responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: The caller's teams in creation order.
           content:
             application/json:
+              example:
+                items: []
               schema:
                 type: object
                 required: [items]
@@ -180,12 +301,17 @@ paths:
     post:
       operationId: createMyTeam
       summary: Create a named team with ordered owned monster IDs
+      description: The first member is Lead. Unknown IDs return 404, foreign members 403 and repeated IDs 400. Name or team-count conflicts return 409.
       security:
         - bearerJwt: []
       requestBody:
         required: true
         content:
           application/json:
+            example:
+              name: 'Moon Guard'
+              monsterIds:
+                - '20000000-0000-4000-8000-000000000002'
             schema:
               type: object
               additionalProperties: false
@@ -194,6 +320,7 @@ paths:
                 name: { $ref: '#/components/schemas/TeamName' }
                 monsterIds: { $ref: '#/components/schemas/TeamMonsterIds' }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201':
           description: Created team.
           headers:
@@ -201,6 +328,17 @@ paths:
               schema: { type: string }
           content:
             application/json:
+              example:
+                teamId: '20000000-0000-4000-8000-000000000003'
+                name: 'Moon Guard'
+                monsterIds:
+                  - '20000000-0000-4000-8000-000000000002'
+                teamVersion: 0
+                valid: true
+                validationCodes: []
+                rulesVersion: 'v1.0'
+                createdAt: '2026-12-10T12:00:00Z'
+                updatedAt: '2026-12-10T12:00:00Z'
               schema: { $ref: '#/components/schemas/Team' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -220,10 +358,23 @@ paths:
       security:
         - bearerJwt: []
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: The caller-owned team.
           content:
             application/json:
+              example:
+                teamId: '20000000-0000-4000-8000-000000000003'
+                name: 'Moon Guard'
+                monsterIds:
+                  - '20000000-0000-4000-8000-000000000002'
+                teamVersion: 0
+                valid: true
+                validationCodes: []
+                rulesVersion: 'v1.0'
+                createdAt: '2026-12-10T12:00:00Z'
+                updatedAt: '2026-12-10T12:00:00Z'
               schema: { $ref: '#/components/schemas/Team' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -232,12 +383,15 @@ paths:
     put:
       operationId: updateMyTeam
       summary: Update the name, ordered monster IDs, or both
+      description: Supply at least one field. An omitted field stays unchanged. Supplying monsterIds replaces the complete ordered roster.
       security:
         - bearerJwt: []
       requestBody:
         required: true
         content:
           application/json:
+            example:
+              name: 'Moon Watch'
             schema:
               type: object
               minProperties: 1
@@ -246,10 +400,22 @@ paths:
                 name: { $ref: '#/components/schemas/TeamName' }
                 monsterIds: { $ref: '#/components/schemas/TeamMonsterIds' }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
           description: Updated team.
           content:
             application/json:
+              example:
+                teamId: '20000000-0000-4000-8000-000000000003'
+                name: 'Moon Watch'
+                monsterIds:
+                  - '20000000-0000-4000-8000-000000000002'
+                teamVersion: 1
+                valid: true
+                validationCodes: []
+                rulesVersion: 'v1.0'
+                createdAt: '2026-12-10T12:00:00Z'
+                updatedAt: '2026-12-10T12:01:00Z'
               schema: { $ref: '#/components/schemas/Team' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -263,6 +429,8 @@ paths:
       security:
         - bearerJwt: []
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '204':
           description: Team deleted.
         '400': { $ref: '#/components/responses/InvalidRequest' }
@@ -281,10 +449,32 @@ paths:
         - { name: playerId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: teamId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200':
-          description: Record this snapshot with the encounter.
+          description: Live view only. Use POST /internal/v1/team-snapshots to freeze an admission.
           content:
             application/json:
+              example:
+                teamId: '20000000-0000-4000-8000-000000000003'
+                playerId: '20000000-0000-4000-8000-000000000001'
+                teamVersion: 0
+                rulesVersion: 'v1.0'
+                members:
+                  - position: 1
+                    monsterId: '20000000-0000-4000-8000-000000000002'
+                    speciesId: '10000000-0000-4000-8000-000000000001'
+                    speciesVersion: 'v1.0'
+                    baseAttributes:
+                      force: 6
+                      cunning: 2
+                      empathy: 4
+                    bond: 1
+                    habitat: 'MARSH'
+                    trait:
+                      kind: 'STEADFAST'
+                      axis: null
+                    rarity: 'COMMON'
+                    entryVersion: 0
               schema:
                 type: object
                 required: [teamId, playerId, teamVersion, rulesVersion, members]
@@ -305,6 +495,11 @@ paths:
           description: Invalid team, size or current ownership.
           content:
             application/json:
+              example:
+                code: 'KEY_CONFLICT'
+                message: 'The request conflicts with existing state.'
+                retryable: false
+                correlationId: 'demo-42'
               schema: { $ref: '#/components/schemas/ApiError' }
   /internal/players/{playerId}/monsters/grant:
     post:
@@ -319,6 +514,9 @@ paths:
         required: true
         content:
           application/json:
+            example:
+              speciesId: '10000000-0000-4000-8000-000000000004'
+              idempotencyKey: 'encounter-42'
             schema:
               type: object
               additionalProperties: false
@@ -327,15 +525,26 @@ paths:
                 speciesId: { type: string, format: uuid }
                 idempotencyKey: { type: string, minLength: 1, maxLength: 255, description: Nonblank key without control characters. }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201':
           description: New reward at Bond 1.
           content:
             application/json:
+              example:
+                playerId: '20000000-0000-4000-8000-000000000001'
+                monsterId: '20000000-0000-4000-8000-000000000006'
+                speciesId: '10000000-0000-4000-8000-000000000004'
+                idempotencyKey: 'encounter-42'
               schema: { $ref: '#/components/schemas/RewardReceipt' }
         '200':
           description: Exact replay of the original reward receipt.
           content:
             application/json:
+              example:
+                playerId: '20000000-0000-4000-8000-000000000001'
+                monsterId: '20000000-0000-4000-8000-000000000006'
+                speciesId: '10000000-0000-4000-8000-000000000004'
+                idempotencyKey: 'encounter-42'
               schema: { $ref: '#/components/schemas/RewardReceipt' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -345,17 +554,28 @@ paths:
           description: Key already used for a different species or species already owned under another grant.
           content:
             application/json:
+              example:
+                code: 'KEY_CONFLICT'
+                message: 'The request conflicts with existing state.'
+                retryable: false
+                correlationId: 'demo-42'
               schema: { $ref: '#/components/schemas/ApiError' }
   /internal/v1/team-snapshots:
     post:
       operationId: admitEncounterTeam
       summary: Freeze a validated, ordered team for an encounter
-      description: Requires Encounter with collection:team-snapshot:read and a signed player_id matching playerId.
+      description: Requires Encounter with collection:team-snapshot:read and a signed player_id matching playerId. Retry with the original encounter, player, team, version and rules to retrieve the frozen result even after team deletion.
       security: [{ internalServiceJwt: [] }]
       requestBody:
         required: true
         content:
           application/json:
+            example:
+              playerId: '20000000-0000-4000-8000-000000000001'
+              teamId: '20000000-0000-4000-8000-000000000003'
+              encounterId: '20000000-0000-4000-8000-000000000004'
+              expectedTeamVersion: '0'
+              rulesVersion: 'v1.0'
             schema:
               type: object
               additionalProperties: false
@@ -368,8 +588,9 @@ paths:
                   oneOf:
                     - { type: string, pattern: '^(0|[1-9][0-9]{0,18})$' }
                     - { type: integer, format: int64, minimum: 0 }
-                rulesVersion: { type: string, minLength: 1 }
+                rulesVersion: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$' }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201': { $ref: '#/components/responses/FrozenTeam' }
         '200': { $ref: '#/components/responses/FrozenTeam' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
@@ -380,6 +601,11 @@ paths:
           description: Stale version, invalid team or conflicting encounter binding.
           content:
             application/json:
+              example:
+                code: 'KEY_CONFLICT'
+                message: 'The request conflicts with existing state.'
+                retryable: false
+                correlationId: 'demo-42'
               schema: { $ref: '#/components/schemas/ApiError' }
   /internal/v1/encounter-captures/{encounterId}:
     parameters:
@@ -393,32 +619,54 @@ paths:
         required: true
         content:
           application/json:
+            example:
+              playerId: '20000000-0000-4000-8000-000000000001'
+              encounterId: '20000000-0000-4000-8000-000000000004'
+              resultSeq: '1'
+              resultDigest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+              rulesVersion: 'v1.0'
+              policyDigest: '4d70d8e1170ff9ea387e28a5bbaff52a437f39ff863455e2f641da72f22e6515'
+              outcome: 'ACCORD'
+              tier: 1
+              speciesId: '10000000-0000-4000-8000-000000000001'
             schema:
               allOf:
                 - { $ref: '#/components/schemas/CaptureCommand' }
               unevaluatedProperties: false
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201': { $ref: '#/components/responses/CaptureResult' }
         '200': { $ref: '#/components/responses/CaptureResult' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: Retry SEQUENCE_GAP after earlier results settle. Changed bindings, policy mismatches and occupied sequences require review.
+          description: Retry SEQUENCE_GAP after earlier results settle. KEY_CONFLICT indicates a changed command or occupied sequence. RULESET_MISMATCH indicates a different rules version or policy digest.
           content:
             application/json:
+              example:
+                code: 'SEQUENCE_GAP'
+                message: 'An earlier result must settle first.'
+                retryable: true
+                correlationId: 'demo-42'
               schema: { $ref: '#/components/schemas/ApiError' }
         '422':
           description: Unknown species.
           content:
             application/json:
+              example:
+                code: 'UNKNOWN_SPECIES'
+                message: 'The capture command was rejected.'
+                retryable: false
+                correlationId: 'demo-42'
               schema: { $ref: '#/components/schemas/ApiError' }
     get:
       operationId: getCaptureReceipt
       summary: Retrieve the original receipt for Standing verification or reconciliation
-      description: Requires collection:capture:read on the configured Player service or player-bound Encounter identity.
+      description: Requires collection:capture:read. Only the configured Player verifier may omit player_id. Any supplied binding must match the receipt.
       security: [{ internalServiceJwt: [] }]
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '200': { $ref: '#/components/responses/CaptureResult' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -430,7 +678,7 @@ paths:
       summary: Atomically grant the fixed starters once, called by Player only
       description: >-
         Requires HTTPS, Player caller azp/sub, collection public and configured
-        internal audiences, and collection:starter-grant:write. A fresh grant
+        internal audiences and exactly the scope collection:starter-grant:write. Disabled by default. A fresh grant
         reads and validates Player's authenticated onboarding source before
         writing. A permanent per-player receipt is committed atomically with
         Mossgrum, Quillwick, and Glimmoth at Bond 1. Exact retries replay that
@@ -446,6 +694,10 @@ paths:
         required: true
         content:
           application/json:
+            example:
+              grantId: '20000000-0000-4000-8000-000000000005'
+              rulesVersion: 'v1.0'
+              starterPolicyDigest: '74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586'
             schema:
               type: object
               additionalProperties: false
@@ -455,15 +707,46 @@ paths:
                 rulesVersion: { type: string, const: v1.0 }
                 starterPolicyDigest: { type: string, const: 74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586 }
       responses:
+        '413': { $ref: '#/components/responses/BodyTooLarge' }
         '201':
           description: Original immutable receipt created.
           content:
             application/json:
+              example:
+                receiptId: '20000000-0000-4000-8000-000000000007'
+                playerId: '20000000-0000-4000-8000-000000000001'
+                grantId: '20000000-0000-4000-8000-000000000005'
+                rulesVersion: 'v1.0'
+                starterPolicyDigest: '74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586'
+                starters:
+                  - species: 'Mossgrum'
+                    initialBond: 1
+                  - species: 'Quillwick'
+                    initialBond: 1
+                  - species: 'Glimmoth'
+                    initialBond: 1
+                collectionVersion: '20000000-0000-4000-8000-000000000008'
+                committedAt: '2026-12-10T12:00:00Z'
               schema: { $ref: '#/components/schemas/StarterReceipt' }
         '200':
           description: Original immutable receipt replayed without another grant.
           content:
             application/json:
+              example:
+                receiptId: '20000000-0000-4000-8000-000000000007'
+                playerId: '20000000-0000-4000-8000-000000000001'
+                grantId: '20000000-0000-4000-8000-000000000005'
+                rulesVersion: 'v1.0'
+                starterPolicyDigest: '74b5c2155886f520e9dd24b5ae1dba9681386d521d46425f961a0ebfc5d7c586'
+                starters:
+                  - species: 'Mossgrum'
+                    initialBond: 1
+                  - species: 'Quillwick'
+                    initialBond: 1
+                  - species: 'Glimmoth'
+                    initialBond: 1
+                collectionVersion: '20000000-0000-4000-8000-000000000008'
+                committedAt: '2026-12-10T12:00:00Z'
               schema: { $ref: '#/components/schemas/StarterReceipt' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -472,11 +755,17 @@ paths:
           description: Grant or source conflicts with an existing immutable result.
           content:
             application/json:
+              example:
+                code: 'KEY_CONFLICT'
+                message: 'The request conflicts with existing state.'
+                retryable: false
+                correlationId: 'demo-42'
               schema: { $ref: '#/components/schemas/ApiError' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
 components:
   securitySchemes:
     bearerJwt:
+      description: Browser JWT for the Collection audience. Include the Player audience for personal and team requests. Tokens with the configured internal audience are rejected.
       type: http
       scheme: bearer
       bearerFormat: JWT
@@ -492,10 +781,43 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    BodyTooLarge:
+      description: Request exceeds the 16 KiB limit.
+      content:
+        application/json:
+          example:
+            code: 'PAYLOAD_TOO_LARGE'
+            message: 'Request body exceeds 16 KiB.'
+            retryable: false
+            correlationId: 'demo-42'
+          schema: { $ref: '#/components/schemas/ApiError' }
     FrozenTeam:
       description: Snapshot created on first admission (201) or replayed unchanged (200).
       content:
         application/json:
+          example:
+            snapshotId: '20000000-0000-4000-8000-000000000009'
+            encounterId: '20000000-0000-4000-8000-000000000004'
+            teamId: '20000000-0000-4000-8000-000000000003'
+            playerId: '20000000-0000-4000-8000-000000000001'
+            teamVersion: '0'
+            rulesVersion: 'v1.0'
+            members:
+              - position: 1
+                monsterId: '20000000-0000-4000-8000-000000000002'
+                speciesId: '10000000-0000-4000-8000-000000000001'
+                speciesVersion: 'v1.0'
+                baseAttributes:
+                  force: 6
+                  cunning: 2
+                  empathy: 4
+                bond: 1
+                habitat: 'MARSH'
+                trait: 'STEADFAST'
+                rarity: 'COMMON'
+                entryVersion: '0'
+            contentVersion: 'v1.0'
+            collectionAppliedResultSeq: '0'
           schema:
             type: object
             required: [snapshotId, playerId, encounterId, teamId, teamVersion, rulesVersion, contentVersion, collectionAppliedResultSeq, members]
@@ -529,36 +851,86 @@ components:
       description: Immutable receipt created (201), replayed or retrieved (200).
       content:
         application/json:
+          example:
+            playerId: '20000000-0000-4000-8000-000000000001'
+            encounterId: '20000000-0000-4000-8000-000000000004'
+            resultSeq: '1'
+            resultDigest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+            rulesVersion: 'v1.0'
+            policyDigest: '4d70d8e1170ff9ea387e28a5bbaff52a437f39ff863455e2f641da72f22e6515'
+            outcome: 'ACCORD'
+            tier: 1
+            speciesId: '10000000-0000-4000-8000-000000000001'
+            receiptId: '20000000-0000-4000-8000-000000000010'
+            decision: 'DUPLICATE_BOND_INCREASE'
+            bondBefore: 1
+            bondAfter: 2
+            bonusEntitlement:
+              entitlementId: '20000000-0000-4000-8000-000000000011'
+              kind: 'NONE'
+              standingAmount: '0'
+            collectionVersion: '20000000-0000-4000-8000-000000000012'
+            committedAt: '2026-12-10T12:02:00Z'
           schema: { $ref: '#/components/schemas/CaptureReceipt' }
     InvalidRequest:
       description: Invalid request body, identifier or query parameter.
       content:
         application/json:
+          example:
+            code: 'INVALID_REQUEST'
+            message: 'The request is invalid.'
+            retryable: false
+            correlationId: 'demo-42'
           schema: { $ref: '#/components/schemas/ApiError' }
     Unauthenticated:
       description: Missing or invalid bearer token.
       content:
         application/json:
+          example:
+            code: 'UNAUTHENTICATED'
+            message: 'Authentication required.'
+            retryable: false
+            correlationId: 'demo-42'
           schema: { $ref: '#/components/schemas/ApiError' }
     NotFound:
       description: The requested resource was not found for this player or does not exist.
       content:
         application/json:
+          example:
+            code: 'RESOURCE_NOT_FOUND'
+            message: 'The requested resource was not found.'
+            retryable: false
+            correlationId: 'demo-42'
           schema: { $ref: '#/components/schemas/ApiError' }
     Forbidden:
       description: Caller lacks the required identity, audience, transport or permission.
       content:
         application/json:
+          example:
+            code: 'FORBIDDEN'
+            message: 'This operation is not available.'
+            retryable: false
+            correlationId: 'demo-42'
           schema: { $ref: '#/components/schemas/ApiError' }
     DependencyUnavailable:
-      description: Player profile/onboarding dependency is unavailable; retryable is true.
+      description: The Player or onboarding dependency is unavailable. The error sets retryable to true.
       content:
         application/json:
+          example:
+            code: 'DEPENDENCY_UNAVAILABLE'
+            message: 'A required service is unavailable.'
+            retryable: true
+            correlationId: 'demo-42'
           schema: { $ref: '#/components/schemas/ApiError' }
     TeamConflict:
       description: The name is already in use, the team limit was reached, or the team changed during the write.
       content:
         application/json:
+          example:
+            code: 'KEY_CONFLICT'
+            message: 'The request conflicts with existing state.'
+            retryable: false
+            correlationId: 'demo-42'
           schema: { $ref: '#/components/schemas/ApiError' }
   schemas:
     CaptureCommand:
@@ -569,7 +941,7 @@ components:
         encounterId: { type: string, format: uuid }
         resultSeq: { type: string, pattern: '^[1-9][0-9]{0,127}$' }
         resultDigest: { type: string, pattern: '^[0-9a-f]{64}$' }
-        rulesVersion: { type: string, minLength: 1, maxLength: 256 }
+        rulesVersion: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$' }
         policyDigest: { type: string, pattern: '^[0-9a-f]{64}$' }
         outcome: { type: string, enum: [ACCORD, FLAWLESS_ACCORD, TRUCE, REBUFF] }
         tier: { type: integer, minimum: 1, maximum: 3 }
@@ -687,7 +1059,10 @@ components:
     TeamName:
       type: string
       minLength: 1
-      description: A display name unique per player, ignoring case. The default maximum length is 80.
+      description: >-
+        Unique per player ignoring case. The service trims and NFC-normalizes the name.
+        The default allows up to 80 characters, beginning with a letter or number,
+        followed by letters, numbers, spaces, underscores, apostrophes or hyphens.
     TeamMonsterIds:
       type: array
       minItems: 1

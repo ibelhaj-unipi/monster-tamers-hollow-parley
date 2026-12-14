@@ -1,0 +1,23 @@
+meta {
+  name: Receipt before settlement
+  type: http
+  seq: 43
+}
+
+get {
+  url: {{direct_url}}/internal/v1/encounter-captures/{{encounter_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{receipt_token}}
+}
+
+tests {
+  test('Receipt before settlement', function () {
+    expect(res.getStatus()).to.equal(404);
+    const b = res.getBody();
+    expect(b.code === 'RESOURCE_NOT_FOUND' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

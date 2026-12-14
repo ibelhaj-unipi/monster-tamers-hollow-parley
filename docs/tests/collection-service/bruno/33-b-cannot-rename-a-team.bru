@@ -1,0 +1,30 @@
+meta {
+  name: B cannot rename A team
+  type: http
+  seq: 33
+}
+
+put {
+  url: {{public_url}}/api/v1/teams/{{team_id}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_b_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "name": "Taken"
+  }
+}
+
+tests {
+  test('B cannot rename A team', function () {
+    expect(res.getStatus()).to.equal(404);
+    const b = res.getBody();
+    expect(b.code === 'RESOURCE_NOT_FOUND' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

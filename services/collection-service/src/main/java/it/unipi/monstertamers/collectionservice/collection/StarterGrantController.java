@@ -4,6 +4,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import tools.jackson.databind.JsonNode;
+import it.unipi.monstertamers.collectionservice.api.InputPolicy;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -39,16 +40,12 @@ public class StarterGrantController {
 		JsonNode grantId = body.get("grantId");
 		JsonNode rulesVersion = body.get("rulesVersion");
 		JsonNode digest = body.get("starterPolicyDigest");
-		if (!grantId.isTextual() || !rulesVersion.isTextual() || !digest.isTextual()
-				|| rulesVersion.textValue().isBlank() || rulesVersion.textValue().length() > 256
-				|| !digest.textValue().matches("[0-9a-f]{64}")) {
+		if (!grantId.isString() || !rulesVersion.isString() || !digest.isString()
+				|| !InputPolicy.validVersion(rulesVersion.stringValue())
+				|| !digest.stringValue().matches("[0-9a-f]{64}")) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Starter grant fields are malformed");
 		}
-		try {
-			return new StarterGrantDtos.StarterRequest(UUID.fromString(grantId.textValue()), rulesVersion.textValue(), digest.textValue());
-		}
-		catch (IllegalArgumentException exception) {
-			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "grantId must be a UUID");
-		}
+		return new StarterGrantDtos.StarterRequest(InputPolicy.uuid(grantId.stringValue()),
+				rulesVersion.stringValue(), digest.stringValue());
 	}
 }

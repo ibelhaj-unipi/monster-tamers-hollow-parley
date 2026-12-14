@@ -1,0 +1,19 @@
+meta {
+  name: Anonymous catalogue
+  type: http
+  seq: 55
+}
+
+get {
+  url: {{public_url}}/api/v1/species?limit=1
+  body: none
+  auth: none
+}
+
+tests {
+  test('Anonymous catalogue', function () {
+    expect(res.getStatus()).to.equal(401);
+    const b = res.getBody();
+    expect(b.code === 'UNAUTHENTICATED' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

@@ -1,0 +1,25 @@
+meta {
+  name: List A monsters
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{public_url}}/api/v1/collection
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('List A monsters', function () {
+    expect(res.getStatus()).to.equal(200);
+    const b = res.getBody();
+    expect(b.items.length === 3 && b.items.every(x => !!x.monsterId && x.bond === 1) && new Set(b.items.map(x => x.monsterId)).size === 3).to.equal(true);
+    bru.setVar('monster_id', b.items[0].monsterId);
+    bru.setVar('second_id', b.items[1].monsterId);
+  });
+}

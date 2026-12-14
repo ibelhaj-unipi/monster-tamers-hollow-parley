@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import tools.jackson.databind.JsonNode;
+import it.unipi.monstertamers.collectionservice.api.InputPolicy;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
@@ -37,7 +38,8 @@ public class CaptureSettlementService {
 			var command = new Command(uuid(body, "playerId"), uuid(body, "encounterId"), text(body, "resultSeq"),
 					text(body, "resultDigest"), text(body, "rulesVersion"), text(body, "policyDigest"),
 					text(body, "outcome"), body.get("tier").intValue(), uuid(body, "speciesId"));
-			if (!encounter.equals(command.encounterId()) || !command.resultSeq().matches("[1-9][0-9]{0,127}")
+			if (!encounter.equals(command.encounterId()) || !InputPolicy.validVersion(command.rulesVersion())
+					|| !command.resultSeq().matches("[1-9][0-9]{0,127}")
 					|| !command.resultDigest().matches("[0-9a-f]{64}") || !command.policyDigest().matches("[0-9a-f]{64}")
 					|| !OUTCOMES.contains(command.outcome()) || command.tier() < 1 || command.tier() > 3) throw invalid();
 			return command;
@@ -51,10 +53,7 @@ public class CaptureSettlementService {
 		}
 
 		private static UUID uuid(JsonNode body, String name) {
-			String raw = text(body, name);
-			UUID id = UUID.fromString(raw);
-			if (!id.toString().equalsIgnoreCase(raw)) throw invalid();
-			return id;
+			return InputPolicy.uuid(text(body, name));
 		}
 
 		private static ResponseStatusException invalid() {
