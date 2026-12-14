@@ -20,6 +20,51 @@ const collectionEntry = { speciesId, speciesVersion: '1', bond: 2, entryVersion:
 describe('core gameplay views', () => {
   const gw = useMockGateway()
 
+  it('restores the saved starter order with Quillwick leading after reopening My team', async () => {
+    const starters = ['Mossgrum', 'Quillwick', 'Glimmoth'].map((name, index) => ({
+      ...species, name, speciesId: speciesId.slice(0, -1) + index,
+    }))
+    const owned = starters.map(({ speciesId }) => ({ ...collectionEntry, speciesId, bond: 1 }))
+    const order = [starters[1]!, starters[0]!, starters[2]!]
+    const team = {
+      teamVersion: '1', rulesVersion: '1', valid: true, validationCodes: [],
+      orderedSpeciesIds: [] as string[],
+    }
+    const api = `${GATEWAY}/api/v1`
+    gw.server.use(
+      http.get(`${api}/species`, () => HttpResponse.json({ items: starters, nextCursor: null })),
+      http.get(`${api}/collection/me`, () => HttpResponse.json({ items: owned, nextCursor: null })),
+      http.get(`${api}/teams/me`, () => HttpResponse.json(team)),
+      http.put(`${api}/teams/me`, async ({ request }) => {
+        const body = await request.json() as { orderedSpeciesIds: string[] }
+        team.orderedSpeciesIds = body.orderedSpeciesIds
+        team.teamVersion = '2'
+        return HttpResponse.json(team)
+      }),
+    )
+    const collection = await mountView(CollectionView, '/collection')
+    for (const starter of starters) expect(collection.wrapper.text()).toContain(starter.name)
+    expect(collection.wrapper.text().match(/Bond 1/g)).toHaveLength(3)
+    collection.wrapper.unmount()
+
+    const { wrapper } = await mountView(TeamView, '/team')
+    for (const starter of order) {
+      await wrapper.get('#team-species').setValue(starter.speciesId)
+      await wrapper.get('form').trigger('submit')
+    }
+    await wrapper.findAll('button').find((button) => button.text().includes('Save team'))!.trigger('click')
+    await flushPromises()
+    expect(team.orderedSpeciesIds).toEqual(order.map((starter) => starter.speciesId))
+    wrapper.unmount()
+
+    const reopened = await mountView(TeamView, '/team')
+    const rows = reopened.wrapper.findAll('ol li')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]!.text()).toContain('Lead')
+    order.forEach((starter, index) => expect(rows[index]!.text()).toContain(starter.name))
+    expect(reopened.wrapper.text()).toContain('Server validation: Valid')
+  })
+
   it('displays owned entries joined to the Gateway species catalogue', async () => {
     gw.server.use(
       http.get(`${GATEWAY}/api/v1/species`, () =>
