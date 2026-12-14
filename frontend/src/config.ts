@@ -37,3 +37,18 @@ export function loadConfig(env: ImportMetaEnv = import.meta.env): AppConfig {
 }
 
 export const config: AppConfig = loadConfig()
+
+// Keycloak registers localhost for both demo ports. Start OIDC on that
+// origin so the callback can access the same browser storage.
+export function localDemoRedirect(href: string, settings: AppConfig): string | null {
+  const url = new URL(href)
+  if (
+    settings.useMocks ||
+    new URL(settings.oidcAuthority).hostname !== 'localhost' ||
+    !['http://127.0.0.1:5173', 'http://127.0.0.1:5174'].includes(url.origin) ||
+    url.pathname.startsWith('/auth/')
+  ) return null
+
+  url.hostname = 'localhost'
+  return url.href
+}
