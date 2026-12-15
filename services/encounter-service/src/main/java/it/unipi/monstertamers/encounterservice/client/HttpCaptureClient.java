@@ -1,12 +1,14 @@
 package it.unipi.monstertamers.encounterservice.client;
 
+import java.util.UUID;
+
 import org.springframework.stereotype.Component;
 
 import it.unipi.monstertamers.encounterservice.EncounterProperties;
 import it.unipi.monstertamers.encounterservice.Json;
 import tools.jackson.databind.JsonNode;
 
-/** Client for Collection's ordered capture settlement. */
+/** Client for Collection's ordered capture settlement and receipt recovery. */
 @Component
 public class HttpCaptureClient implements CapturePort {
 
@@ -24,6 +26,17 @@ public class HttpCaptureClient implements CapturePort {
 		RemoteHttp.Response response = http.send("PUT", "/internal/v1/encounter-captures/" + command.encounterId(),
 				"Bearer " + token, null, Json.tree(command));
 		if (response.status() != 200 && response.status() != 201) {
+			throw RemoteHttp.failure(response);
+		}
+		return parse(Wire.object(response.body()));
+	}
+
+	@Override
+	public CollectionReceipt get(UUID encounterId, UUID playerId) {
+		String token = credentials.bearer(ServiceCredentials.COLLECTION, playerId);
+		RemoteHttp.Response response = http.send("GET", "/internal/v1/encounter-captures/" + encounterId,
+				"Bearer " + token, null, null);
+		if (response.status() != 200) {
 			throw RemoteHttp.failure(response);
 		}
 		return parse(Wire.object(response.body()));

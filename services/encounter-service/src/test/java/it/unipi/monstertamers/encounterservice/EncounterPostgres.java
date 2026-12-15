@@ -4,6 +4,7 @@ import java.nio.file.Path;
 
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
+import org.testcontainers.utility.DockerImageName;
 
 /** PostgreSQL fixture bootstrapped with the real db/encounter-init.sql (roles and schema) exactly like compose. */
 final class EncounterPostgres {
@@ -20,7 +21,8 @@ final class EncounterPostgres {
 
 	@SuppressWarnings("resource")
 	static PostgreSQLContainer create(String database) {
-		return new PostgreSQLContainer("postgres:16-alpine")
+		return new PostgreSQLContainer(DockerImageName.parse("postgres@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297")
+			.asCompatibleSubstituteFor("postgres"))
 			.withDatabaseName(database)
 			.withUsername(BOOTSTRAP_USER)
 			.withPassword(BOOTSTRAP_PASSWORD)
@@ -29,7 +31,7 @@ final class EncounterPostgres {
 			.withEnv("ENCOUNTER_DB_RUNTIME_USER", RUNTIME_USER)
 			.withEnv("ENCOUNTER_DB_RUNTIME_PASSWORD", RUNTIME_PASSWORD)
 			.withCopyFileToContainer(MountableFile.forHostPath(
-					Path.of(System.getProperty("user.dir")).resolve("db/encounter-init.sql").toAbsolutePath()),
+					Path.of(System.getProperty("user.dir")).resolve("db/encounter-init.sql").toAbsolutePath(), 0644),
 					"/docker-entrypoint-initdb.d/10-encounter-roles.sql");
 	}
 

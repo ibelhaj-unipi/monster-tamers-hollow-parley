@@ -122,7 +122,41 @@ jobs:
           java-version: '21'
       - name: Run Collection Maven tests and SpotBugs
         working-directory: services/collection-service
-        run: sh ./mvnw -B clean verify spotbugs:check
+        run: mvn -B clean verify spotbugs:check
+
+  encounter-workflow:
+    name: Encounter engine and worker HTTPS acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Package real Player and Collection providers
+        run: |
+          (cd services/player-service && mvn -B -DskipTests package)
+          (cd services/collection-service && mvn -B -DskipTests package)
+          sha256sum services/player-service/target/player-service-0.0.1-SNAPSHOT.jar services/collection-service/target/collection-service-0.0.1-SNAPSHOT.jar
+      - name: Verify the engine and worker with real HTTPS providers
+        working-directory: services/encounter-service
+        run: >-
+          mvn -B -Dtest=EncounterWorkflowLiveTests
+          -Dencounter.workflow.live=true
+          -Dsurefire.reportNameSuffix=workflow-live test
+      - name: Upload workflow acceptance reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: encounter-workflow-reports
+          path: |
+            services/encounter-service/target/surefire-reports/*-workflow-live.xml
+            services/encounter-service/target/surefire-reports/*-workflow-live.txt
+          if-no-files-found: warn
+          retention-days: 7
 
   encounter-service:
     name: Encounter Service checks
@@ -142,11 +176,18 @@ jobs:
 
       - name: Run Encounter Service Maven tests
         working-directory: services/encounter-service
-        run: ./mvnw -B clean test
+        run: mvn -B clean test
 
       - name: Run Encounter Service SpotBugs
         working-directory: services/encounter-service
-        run: ./mvnw -B spotbugs:check
+        run: mvn -B spotbugs:check
+
+      - name: Analyze experimental delegation adapters
+        working-directory: services/encounter-service
+        run: >-
+          mvn -B -Dspotbugs.includeTests=true
+          -Dspotbugs.includeFilterFile=src/test/resources/delegation/spotbugs-include.xml
+          -Dspotbugs.outputXmlFilename=delegation-spotbugs.xml spotbugs:check
 
       - name: Run Encounter Service component tests
         run: python3 -m unittest discover -s tests/component/encounter-service -v
@@ -185,6 +226,7 @@ jobs:
             services/encounter-service/target/surefire-reports/*.xml
             services/encounter-service/target/site/spotbugs.html
             services/encounter-service/target/spotbugsXml.xml
+            services/encounter-service/target/delegation-spotbugs.xml
             encounter-trivy-results.json
           if-no-files-found: warn
           retention-days: 7
@@ -222,12 +264,12 @@ jobs:
       - name: Run Player Service Maven tests
         id: maven-tests
         working-directory: services/player-service
-        run: ./mvnw -B clean test
+        run: mvn -B clean test
 
       - name: Run SpotBugs
         id: spotbugs
         working-directory: services/player-service
-        run: ./mvnw -B spotbugs:check
+        run: mvn -B spotbugs:check
 
       - name: Run Player Service component tests
         id: component-tests
@@ -267,7 +309,7 @@ jobs:
         id: https-tests
         working-directory: services/player-service
         run: >-
-          ./mvnw -B -Dtest=PlayerLiveComponentTests,PlayerRewardLiveTests,PlayerOnboardingLiveTests
+          mvn -B -Dtest=PlayerLiveComponentTests,PlayerRewardLiveTests,PlayerOnboardingLiveTests
           -Dplayer.live=true -Dplayer.reward.live=true -Dplayer.onboarding.live=true
           -Dplayer.newman="$RUNNER_TEMP/player-newman/node_modules/.bin/newman"
           -Dsurefire.reportNameSuffix=live test

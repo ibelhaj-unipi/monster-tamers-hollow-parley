@@ -7,7 +7,7 @@ import it.unipi.monstertamers.encounterservice.Json;
 import it.unipi.monstertamers.encounterservice.rules.Charter;
 import tools.jackson.databind.JsonNode;
 
-/** Client for Player's proposed POST /internal/v1/player-snapshots (not implemented upstream yet). */
+/** Client for Player's POST /internal/v1/player-snapshots. */
 @Component
 public class HttpPlayerSnapshotClient implements PlayerSnapshotPort {
 

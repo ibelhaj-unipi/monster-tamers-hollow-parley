@@ -75,7 +75,7 @@ class HttpClientsTests {
 	}
 
 	private EncounterProperties properties(String origin) {
-		var remote = new EncounterProperties.Remote(origin, "", "");
+		var remote = new EncounterProperties.Remote(origin, "", "", "");
 		return new EncounterProperties("v1.0", "v1.0", DIGEST, remote, remote,
 				new EncounterProperties.Settlement(false, 5000, 10), 120);
 	}
@@ -115,7 +115,7 @@ class HttpClientsTests {
 	}
 
 	@Test
-	void captureClientPutsTheProposedCollectionCapturePath() {
+	void captureClientPutsAndGetsTheCollectionCapturePath() {
 		response = """
 				{"receiptId":"00000000-0000-4000-8000-0000000000ee","playerId":"00000000-0000-4000-8000-0000000000aa",
 				 "encounterId":"00000000-0000-4000-8000-0000000000cc","resultSeq":"1","resultDigest":"%s",
@@ -138,6 +138,31 @@ class HttpClientsTests {
 		assertThat(receipt.bondBefore()).isNull();
 		assertThat(receipt.bondAfter()).isEqualTo(1);
 		assertThat(receipt.bonusEntitlement().kind()).isEqualTo("NONE");
+
+		status = 200;
+		assertThat(client.get(ENCOUNTER, PLAYER).receiptId()).isEqualTo(RECEIPT);
+		assertThat(seen.get(1).method()).isEqualTo("GET");
+		assertThat(seen.get(1).path()).isEqualTo("/internal/v1/encounter-captures/" + ENCOUNTER);
+		assertThat(seen.get(1).body()).isNull();
+	}
+
+	@Test
+	void standingClientGetsTheStoredReceiptForRecovery() {
+		response = """
+				{"receiptId":"00000000-0000-4000-8000-0000000000ee","playerId":"00000000-0000-4000-8000-0000000000aa",
+				 "encounterId":"00000000-0000-4000-8000-0000000000cc","resultSeq":"4","resultDigest":"%s",
+				 "collectionReceiptId":"00000000-0000-4000-8000-0000000000ef","collectionReceiptDigest":"%s",
+				 "entitlementId":"00000000-0000-4000-8000-0000000000f0","baseStanding":"10","bonusStanding":"5",
+				 "totalStanding":"15","standingBefore":"30","standingAfter":"45","rankAfter":2,
+				 "progressionVersion":"00000000-0000-4000-8000-0000000000f1","committedAt":"2026-12-08T00:00:00Z"}"""
+			.formatted(DIGEST, "b".repeat(64));
+		status = 200;
+		var receipt = new HttpStandingClient(properties(origin()), TOKENS).get(ENCOUNTER, PLAYER);
+		assertThat(seen.get(0).method()).isEqualTo("GET");
+		assertThat(seen.get(0).path()).isEqualTo("/internal/v1/encounter-standing/" + ENCOUNTER);
+		assertThat(seen.get(0).authorization()).isEqualTo("Bearer service-player-" + PLAYER);
+		assertThat(receipt.receiptId()).isEqualTo(RECEIPT);
+		assertThat(receipt.standingAfter()).isEqualTo("45");
 	}
 
 	@Test

@@ -1,0 +1,104 @@
+name: Experimental player delegation
+
+on:
+  pull_request:
+    paths:
+      - 'experiments/keycloak-delegation/**'
+      - '.github/workflows/keycloak-delegation.yml'
+      - 'docs/workflows/keycloak-delegation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/keycloak-delegation/**'
+      - '.github/workflows/keycloak-delegation.yml'
+      - 'docs/workflows/keycloak-delegation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delegation-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  provider:
+    name: Delegation provider unit and contract checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify provider and workflow parity
+        run: |
+          cmp .github/workflows/keycloak-delegation.yml docs/workflows/keycloak-delegation.yml
+          mvn -B -f experiments/keycloak-delegation/pom.xml clean package spotbugs:check
+      - name: Validate proposed issuance contract and runner syntax
+        run: |
+          python3 -m pip install PyYAML==6.0.3 openapi-spec-validator==0.7.2 ruff==0.11.13
+          python3 -c "import yaml; from openapi_spec_validator import validate_spec; validate_spec(yaml.safe_load(open('experiments/keycloak-delegation/openapi.yaml')))"
+          python3 -m py_compile experiments/keycloak-delegation/integration/*.py
+          python3 -m ruff check --select F experiments/keycloak-delegation/integration
+
+  real-provider:
+    name: Real Keycloak delegation and recipient acceptance
+    needs: provider
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: module
+          persist-credentials: false
+      - name: Read the verified application commit
+        id: application
+        run: |
+          application_sha=$(cat module/experiments/keycloak-delegation/integration/application-commit.txt)
+          [[ "$application_sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\n' "$application_sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: application
+          ref: ${{ steps.application.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Package exact application and provider artifacts
+        run: |
+          (cd module && mvn -B -f experiments/keycloak-delegation/pom.xml -DskipTests package)
+          (cd application/gateway && mvn -B -DskipTests package)
+          for service in player collection encounter; do
+            (cd "application/services/$service-service" && mvn -B -DskipTests package)
+          done
+      - name: Fetch the pinned disposable Keycloak distribution
+        env:
+          KC_ARCHIVE: ${{ runner.temp }}/keycloak.tar.gz
+        run: |
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
+            https://github.com/keycloak/keycloak/releases/download/26.3.3/keycloak-26.3.3.tar.gz \
+            --output "$KC_ARCHIVE"
+          printf '9b4185434b8ad3577373a8d806f95dce182bfff8f7c35a8ba959506d94c04420  %s\n' "$KC_ARCHIVE" | sha256sum --check
+          tar -xzf "$KC_ARCHIVE" -C "$RUNNER_TEMP"
+      - name: Verify real issuance, recipients, isolation and restart recovery
+        run: |
+          python3 module/experiments/keycloak-delegation/integration/run.py \
+            --application-checkout "$GITHUB_WORKSPACE/application" \
+            --keycloak-home "$RUNNER_TEMP/keycloak-26.3.3" \
+            --provider-jar "$GITHUB_WORKSPACE/module/experiments/keycloak-delegation/target/keycloak-delegation-proof-0.0.1-SNAPSHOT.jar" \
+            --report-directory "$RUNNER_TEMP/delegation-report"
+          test -s "$RUNNER_TEMP/delegation-report/delegation-provider-proof.json"
+          echo 'Reservation issuer proof only; no production activation or Encounter adapter certification.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload sanitized proof report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: delegation-provider-proof
+          path: ${{ runner.temp }}/delegation-report/delegation-provider-proof.json
+          if-no-files-found: warn
+          retention-days: 7
