@@ -176,7 +176,13 @@ class GatewayIntegrationTests {
 
     @Test
     void rejectsMissingMalformedWrongAudienceAndWrongAuthorizedPartyTokens() throws Exception {
-        client.get().uri("/api/v1/players/42").exchange().expectStatus().isUnauthorized();
+        client.get().uri("/api/v1/players/42").header("X-Correlation-Id", "login-19").exchange()
+            .expectStatus().isUnauthorized()
+            .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
+            .expectHeader().valueEquals("X-Correlation-Id", "login-19")
+            .expectBody().jsonPath("$.code").isEqualTo("UNAUTHENTICATED")
+            .jsonPath("$.correlationId").isEqualTo("login-19")
+            .jsonPath("$.retryable").isEqualTo(false);
         assertUnauthorized("not.a.jwt");
         assertUnauthorized(token("some-other-audience", AUTHORIZED_PARTY));
         assertUnauthorized(token(AUDIENCE, "untrusted-client"));
@@ -186,7 +192,8 @@ class GatewayIntegrationTests {
         client.get().uri("/api/v1/players/42")
             .headers(headers -> headers.setBearerAuth(token))
             .exchange()
-            .expectStatus().isUnauthorized();
+            .expectStatus().isUnauthorized()
+            .expectBody().jsonPath("$.code").isEqualTo("UNAUTHENTICATED");
     }
 
     private static String token(String audience, String authorizedParty) {
