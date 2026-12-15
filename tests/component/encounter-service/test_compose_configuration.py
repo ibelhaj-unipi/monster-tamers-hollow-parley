@@ -36,14 +36,22 @@ class EncounterComposeConfigurationTests(unittest.TestCase):
              "config", "--format", "json"],
             cwd=ROOT, check=True, capture_output=True, text=True).stdout)["services"]
         self.assertEqual({"player-postgres", "player-migrator", "player-service", "collection-postgres",
-                          "collection-migrator", "collection-service"}, set(base))
+                          "collection-migrator", "collection-service", "gateway", "keycloak"}, set(base))
         for name, service in base.items():
             self.assertEqual(service, self.services[name], name)
 
-    def test_no_service_publishes_a_host_port(self):
+    def test_only_gateway_publishes_https_on_loopback(self):
         for name, service in self.services.items():
             with self.subTest(service=name):
-                self.assertNotIn("ports", service)
+                if name == "gateway":
+                    self.assertEqual(1, len(service["ports"]))
+                    port = service["ports"][0]
+                    self.assertEqual("127.0.0.1", port["host_ip"])
+                    self.assertEqual("8444", str(port["published"]))
+                    self.assertEqual(8443, port["target"])
+                    self.assertEqual("tcp", port["protocol"])
+                else:
+                    self.assertNotIn("ports", service)
 
     def test_database_and_migrator_live_only_on_the_internal_encounter_network(self):
         self.assertTrue(self.config["networks"]["encounter-data"]["internal"])
