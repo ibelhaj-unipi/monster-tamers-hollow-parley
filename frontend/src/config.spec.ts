@@ -1,4 +1,29 @@
-import { loadConfig, parseGatewayOrigin } from './config'
+import { loadConfig, localDemoRedirect, parseGatewayOrigin } from './config'
+
+describe('local demo sign-in origin', () => {
+  const settings = loadConfig({ MODE: 'development' } as ImportMetaEnv)
+
+  it.each([5173, 5174])('keeps the route and port %i on localhost', (port) => {
+    const route = '/collection?page=2#team'
+    expect(localDemoRedirect(`http://127.0.0.1:${port}${route}`, settings))
+      .toBe(`http://localhost:${port}${route}`)
+  })
+
+  it.each([
+    'http://localhost:5173/',
+    'http://127.0.0.1:5175/',
+    'http://127.0.0.1:5173/auth/callback',
+    'https://example.org/',
+  ])('leaves %s unchanged', (href) => {
+    expect(localDemoRedirect(href, settings)).toBeNull()
+  })
+
+  it('skips mocks and external identity providers', () => {
+    const href = 'http://127.0.0.1:5173/'
+    expect(localDemoRedirect(href, { ...settings, useMocks: true })).toBeNull()
+    expect(localDemoRedirect(href, { ...settings, oidcAuthority: 'https://example.org' })).toBeNull()
+  })
+})
 
 describe('parseGatewayOrigin', () => {
   it('accepts an https origin', () => {
