@@ -1,5 +1,7 @@
 # Player-bound Keycloak delegation proof
 
+The isolated Encounter consumer and its verification boundaries are documented in [encounter-adapter.md](encounter-adapter.md).
+
 Status: isolated local experiment for Q7 (#18, #58 and ADR #5). No production deployment, feature flag or recipient authorization is changed. These endpoints exist only after installing this provider in a disposable Keycloak 26.3.3 instance. They are a proposed issuance contract, not part of today's deployed API.
 
 The provider authenticates the configured confidential Encounter client through Keycloak's client-authentication flow over HTTPS. On reservation creation it validates a signed, active browser access token and live Keycloak browser session, then independently calls Player's authenticated `GET /api/v1/players/me/state` through verified HTTPS. Player must already exist, have a Charter, use rules v1.0 and be READY. No player UUID, audience, scope or service subject supplied by the caller is trusted.

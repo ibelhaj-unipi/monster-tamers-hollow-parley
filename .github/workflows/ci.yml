@@ -182,6 +182,13 @@ jobs:
         working-directory: services/encounter-service
         run: ./mvnw -B spotbugs:check
 
+      - name: Analyze experimental delegation adapters
+        working-directory: services/encounter-service
+        run: >-
+          ./mvnw -B -Dspotbugs.includeTests=true
+          -Dspotbugs.includeFilterFile=src/test/resources/delegation/spotbugs-include.xml
+          -Dspotbugs.outputXmlFilename=delegation-spotbugs.xml spotbugs:check
+
       - name: Run Encounter Service component tests
         run: python3 -m unittest discover -s tests/component/encounter-service -v
 
@@ -219,6 +226,7 @@ jobs:
             services/encounter-service/target/surefire-reports/*.xml
             services/encounter-service/target/site/spotbugs.html
             services/encounter-service/target/spotbugsXml.xml
+            services/encounter-service/target/delegation-spotbugs.xml
             encounter-trivy-results.json
           if-no-files-found: warn
           retention-days: 7

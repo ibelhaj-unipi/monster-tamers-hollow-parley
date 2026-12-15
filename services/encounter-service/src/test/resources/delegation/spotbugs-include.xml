@@ -1,0 +1,6 @@
+<FindBugsFilter>
+  <Or>
+    <Class name="~it\.unipi\.monstertamers\.encounterservice\.delegation\.(DelegatedCredentials|JdbcDelegationStore|DelegatedPorts)(\$.*)?"/>
+    <Class name="~it\.unipi\.monstertamers\.encounterservice\.client\.(ExperimentalDelegationIssuer|DelegationBoundedHttp)(\$.*)?"/>
+  </Or>
+</FindBugsFilter>
