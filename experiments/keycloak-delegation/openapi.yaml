@@ -1,0 +1,148 @@
+openapi: 3.1.0
+info:
+  title: Experimental Keycloak player delegation
+  version: 0.0.1
+  description: >-
+    Proposed Q7 proof API. Available only when this provider is installed and explicitly enabled in a disposable
+    Keycloak realm. Authorizes a reservation from a verified live browser proof and authenticated Player state;
+    it does not verify an authoritative Encounter admission. Not approved production policy.
+servers:
+  - url: https://keycloak:8443/auth/realms/hollow-parley/encounter-delegations
+security:
+  - serviceClient: []
+paths:
+  /reservations/{reservationId}:
+    parameters:
+      - name: reservationId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      operationId: reserveDelegation
+      description: >-
+        Requires fresh signed RS256 browser proof and a live Keycloak browser session. New grants independently
+        resolve READY Player state through verified HTTPS. Matching replay returns the original immutable
+        metadata without another Player lookup; a different user on the reservation is a conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rulesVersion, userToken]
+              properties:
+                rulesVersion: {type: string, const: v1.0}
+                userToken: {type: string, maxLength: 8192, writeOnly: true}
+      responses:
+        '201': {$ref: '#/components/responses/Grant'}
+        '200': {$ref: '#/components/responses/Grant'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+    get:
+      operationId: recoverDelegation
+      description: Same authenticated client only; no browser token or Player dependency required.
+      responses:
+        '200': {$ref: '#/components/responses/Grant'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /grants/{grantId}/token:
+    parameters:
+      - name: grantId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      operationId: issueOperationToken
+      description: >-
+        Selects the configured service-account subject, issuer, player, recipient audiences and exact operation
+        scope on the server. No browser proof is retained or needed. Expired, closed, disabled or revoked
+        delegations cannot renew. Existing issued tokens remain valid through expiry plus recipient clock skew.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation]
+              properties:
+                operation:
+                  type: string
+                  enum: [player-snapshot, team-snapshot, capture-write, capture-read, standing-write, standing-read]
+      responses:
+        '200':
+          description: A short-lived Keycloak-signed operation token; never cache this response.
+          headers:
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in]
+                additionalProperties: false
+                properties:
+                  access_token: {type: string}
+                  token_type: {type: string, const: Bearer}
+                  expires_in: {type: integer, minimum: 1, maximum: 60}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /grants/{grantId}:
+    parameters:
+      - name: grantId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    delete:
+      operationId: closeDelegation
+      description: Permanently stops renewal; repeated closure returns the same metadata. Does not revoke issued JWTs instantly.
+      responses:
+        '200': {$ref: '#/components/responses/Grant'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    serviceClient:
+      type: http
+      scheme: basic
+      description: Configured confidential Encounter client only, authenticated by Keycloak, over private verified HTTPS.
+  responses:
+    Grant:
+      description: Immutable grant identity, binding and deadline; current lifecycle status.
+      headers:
+        Cache-Control: {schema: {type: string, const: no-store}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Grant'}
+    Error:
+      description: Issuer authorization or validation failure; no token or proof is returned.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {type: string}
+              error_description: {type: string}
+  schemas:
+    Grant:
+      type: object
+      additionalProperties: false
+      required: [grantId, reservationId, playerId, createdAt, expiresAt, status]
+      properties:
+        grantId: {type: string, format: uuid}
+        reservationId: {type: string, format: uuid}
+        playerId: {type: string, format: uuid}
+        createdAt: {type: integer, description: Unix seconds}
+        expiresAt: {type: integer, description: Fixed Unix-second deadline; replay never extends it}
+        status: {type: string, enum: [ACTIVE, CLOSED, EXPIRED]}
