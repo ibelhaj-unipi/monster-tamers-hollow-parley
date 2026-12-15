@@ -1,0 +1,18 @@
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.6.xsd">
+  <changeSet id="mt-delegation-1" author="monster-tamers">
+    <createTable tableName="MT_DELEGATION">
+      <column name="ID" type="VARCHAR(36)"><constraints primaryKey="true" nullable="false"/></column>
+      <column name="REALM_ID" type="VARCHAR(255)"><constraints nullable="false"/></column>
+      <column name="CLIENT_ID" type="VARCHAR(255)"><constraints nullable="false"/></column>
+      <column name="SERVICE_SUBJECT" type="VARCHAR(255)"><constraints nullable="false"/></column>
+      <column name="RESERVATION_ID" type="VARCHAR(36)"><constraints nullable="false"/></column>
+      <column name="PLAYER_ID" type="VARCHAR(36)"><constraints nullable="false"/></column>
+      <column name="ISSUER" type="VARCHAR(2048)"><constraints nullable="false"/></column>
+      <column name="USER_SUBJECT" type="VARCHAR(255)"><constraints nullable="false"/></column>
+      <column name="CREATED_AT" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="EXPIRES_AT" type="BIGINT"><constraints nullable="false"/></column>
+      <column name="STATUS" type="VARCHAR(16)"><constraints nullable="false"/></column>
+    </createTable>
+    <addUniqueConstraint tableName="MT_DELEGATION" columnNames="REALM_ID,CLIENT_ID,RESERVATION_ID" constraintName="MT_DELEGATION_RESERVATION_UQ"/>
+  </changeSet>
+</databaseChangeLog>
