@@ -2,15 +2,16 @@
 
 | | |
 |---|---|
-| **Status** | PROPOSED, revision 5 — awaiting team approval (DRAFT-22) |
+| **Status** | PROPOSED, revision 6 — awaiting team approval (DRAFT-22) |
 | **Revision 2 (2026-11-10)** | After IHEB's review on PR #5: added actor/result binding for internal operations (§5.1), separated today's Player validation from this policy (§4, §6.1), and specified trusted proxy-header handling (§4.1) |
 | **Revision 3 (2026-11-10)** | After IHEB's re-review: aligned internal auth with PR #9 (separate internal audiences, `scope`-claim operation scopes, `azp` + `sub` caller check, HTTPS) so one Keycloak realm serves both (§5). Exact replay runs before any dependency call (§5.1). Standing binds through the Collection receipt only, as in PR #9. Raised the signed `player_id` claim as Q7 (§5.2). |
 | **Revision 4 (2026-12-02)** | Proposed dropping the signed `player_id` claim in favor of authenticated source-of-truth lookups (§5.1–§5.2). Superseded by revision 5 after review against Player's current settlement contract. |
 | **Revision 5 (2026-12-03)** | Reconciled the Player settlement policy with current `main`: preserve the signed `player_id` requirement on Player Standing settlement/read routes; reopen Q7 for an agreed way to issue and validate player-bound service tokens (§5.2). Updated Player timestamp-validation facts and remaining work (§1, §6.1). |
+| **Revision 6 (2026-12-15)** | Documented the signed player binding for snapshots and Standing, separated the proposed admission lookup from current behavior and added verification cases. Q7 remains open pending the #58 proof of concept. |
 | **Owner** | ASAD (Workstream D — Gateway/Keycloak/Vue) |
 | **Required reviewers** | IHEB (Player identity mapping, integration), YOUNES and KUMAR (service-to-service authorization) |
 | **Requirements** | RED US-01, US-02; YELLOW US-05; TR-05, TR-15, TR-17 |
-| **Builds on** | Rulebook v1.0 §8.1 (common wire, identity and replay contract); current Player identity, timestamp-validation and Standing-settlement contracts on `main` |
+| **Builds on** | Rulebook v1.0 §8.1 (common wire, identity and replay contract); current Player identity, timestamp-validation and snapshot and Standing-settlement contracts on `main` |
 | **Unblocks** | DRAFT-23 (OAuth2 login/JWT), DRAFT-48 (Gateway + IdP in Compose), DRAFT-29 (certificate/trust), DRAFT-24 (Vue account shell) |
 
 > This ADR records engineering choices only. It changes no gameplay rule, and it doesn't claim compliance with the course Access Security lab, whose specification isn't available in this repository (see §10).
@@ -27,7 +28,7 @@ Current state (`main`):
 
 - Player Service is a stateless Spring resource server. It requires a nonblank `sub` and configures `issuer-uri`, `jwk-set-uri` and `audiences` from `PLAYER_OIDC_*` environment variables.
 - Player requires signed `exp` and `iat`, requires `exp` to follow `iat`, and applies a 30-second tolerance to `exp`, `iat` and optional `nbf` through `RequiredJwtTimestampValidator`. The remaining Gateway and provider checks are tracked in §6.1.
-- Player's internal Standing settlement and receipt-read routes require HTTPS, the Encounter caller (`azp` and service-account `sub`), an internal audience, the route's `scope`, and a signed `player_id` claim that matches the command or receipt owner. A regular service-account token without a player-bound claim cannot call these routes successfully.
+- Player's internal snapshot, Standing settlement and receipt-read routes require HTTPS, the Encounter caller (`azp` and service-account `sub`), both Player public and internal audiences, the route's `scope`, and a signed `player_id` claim that matches the command or receipt owner. A regular service-account token without a player-bound claim cannot call these routes successfully.
 - Player provisions identity from **`(iss, sub)`** (`PlayerProfileService.provision(issuer, subject)`). The issuer string is therefore part of every player's identity key.
 - No identity provider, Gateway or frontend exists yet. `.env.example` has placeholder OIDC values only.
 
@@ -38,7 +39,7 @@ Current state (`main`):
 3. **Pinned public issuer:** `https://localhost:8443/auth/realms/hollow-parley`. It is a permanent identifier and must never change after the first player is provisioned.
 4. **User tokens are relayed, not exchanged.** The Gateway validates the user access token and forwards it unchanged. Each service validates it again (issuer, signature, expiry, its own audience).
 5. **Service-to-service calls use client-credentials tokens** issued to each calling service. Internal routes require the recipient's internal audience, the expected caller (`azp` + `sub`) **and** an operation scope, none of which a user token can carry.
-6. **A service token proves who is calling, and player-bound effects retain the Player contract.** Every internal effect is bound to its originating player and encounter through source-of-truth lookups (§5.1). Player Standing settlement also requires a signed `player_id` claim matching the command and verified Collection receipt (§5.2); this requirement is not removed by this ADR.
+6. **Player-bound operations require signed identity.** Player checks the signed `player_id` for snapshot creation, Standing settlement and receipt reads (§5.2). Settlement also verifies the Collection receipt.
 7. **Vue is a public OIDC client** using Authorization Code + PKCE (S256), with tokens held in memory only.
 8. **Passwords never reach our services.** Registration (US-01) and login (US-02) happen on Keycloak's own pages over HTTPS. Keycloak stores and verifies credentials.
 
@@ -130,7 +131,7 @@ The two audiences of a service must differ (PR #9 refuses to start internal rout
 |---|---|---|---|
 | Player | `player:standing:write` | `encounter-service` | `PUT /internal/v1/encounter-standing/{encounterId}` (**implemented in PR #9**) |
 | Player | `player:standing:read` | `encounter-service` | `GET /internal/v1/encounter-standing/{encounterId}` (**implemented in PR #9**) |
-| Player | `player:snapshot:write` | `encounter-service` | `POST /internal/v1/player-snapshots` |
+| Player | `player:snapshot:write` | `encounter-service` | `POST /internal/v1/player-snapshots` (implemented in PR #50, see §5.2) |
 | Player | `player:onboarding:read` | `collection-service` | `GET /internal/v1/players/{playerId}/onboarding` (**new**, §5.1) |
 | Collection | `collection:starter-grant:write` | `player-service` | `PUT /internal/v1/players/{playerId}/starter-grant` |
 | Collection | `collection:team-snapshot:write` | `encounter-service` | `POST /internal/v1/team-snapshots` |
@@ -162,7 +163,7 @@ A service token shows **which service** is calling and **which operation** it ma
 - The lookup goes to the **configured origin** of the owning service, never to a URL from the request, using the recipient's own service token and a `*:read` scope from the table above.
 - This is the same pattern rulebook §7.2 step 5 already uses for Player verifying the Collection receipt, and that PR #9 implements. It only extends it to every effect.
 
-**Order of checks (same as PR #9).** For every effect route:
+**Proposed order of checks.** The additional Player snapshot admission lookup requires agreement from Player and Encounter owners. It is absent from the current snapshot flow.
 
 1. Authenticate and authorize the caller (§5).
 2. Validate the request shape.
@@ -174,7 +175,7 @@ A service token shows **which service** is calling and **which operation** it ma
 |---|---|---|---|
 | `PUT …/starter-grant` | Player | Player `GET /internal/v1/players/{playerId}/onboarding` | `playerId`, `grantId`, `rulesVersion`, `starterPolicyDigest`; onboarding requested and Charter chosen |
 | `POST /internal/v1/team-snapshots` | Encounter | Encounter `GET /internal/v1/admissions/{encounterId}` | `playerId`, `encounterId`, `expectedTeamVersion`, `rulesVersion`; admission still pending |
-| `POST /internal/v1/player-snapshots` | Encounter | Encounter `GET /internal/v1/admissions/{encounterId}` | `playerId`, `encounterId`, `tier`, `rulesVersion`; admission still pending |
+| `POST /internal/v1/player-snapshots` | Encounter | **Future proposal only** — Encounter `GET /internal/v1/admissions/{encounterId}` | `playerId`, `encounterId`, `tier`, `rulesVersion`; admission still pending |
 | `PUT …/encounter-captures/{encounterId}` | Encounter | Encounter `GET /internal/v1/results/{encounterId}` | `playerId`, `encounterId`, `resultSeq`, `resultDigest`, `rulesVersion`, `policyDigest`, `outcome`, `tier`, `speciesId` |
 | `PUT …/encounter-standing/{encounterId}` | Encounter | Collection `GET …/encounter-captures/{encounterId}` only (**as implemented in PR #9**) | `collectionReceiptId`, `collectionReceiptDigest`, `playerId`, `encounterId`, `resultSeq`, `resultDigest`, `rulesVersion`, `policyDigest`, `outcome`, `tier`, `speciesId` (rulebook §7.2 step 5) |
 
@@ -193,11 +194,17 @@ A service token shows **which service** is calling and **which operation** it ma
 
 ### 5.2 Player-bound service tokens
 
-**Current Player contract:** Player's internal `PUT /internal/v1/encounter-standing/{encounterId}` and `GET /internal/v1/encounter-standing/{encounterId}` routes require a signed `player_id` claim. For settlement, Player requires that claim to be a UUID matching the command's `playerId`; receipt reads return only a receipt owned by the claimed player. The claim supplements (and never replaces) issuer, signature, audiences, `azp`, service-account `sub`, operation scope, HTTPS, exact-replay handling and Collection receipt verification.
+**Current Player contract:** Player's internal `PUT /internal/v1/encounter-standing/{encounterId}` and `GET /internal/v1/encounter-standing/{encounterId}` routes require a signed `player_id` claim. For settlement, Player requires that claim to be a UUID matching the command's `playerId`; receipt reads return only a receipt owned by the claimed player. The claim supplements (and never replaces) issuer, signature, audiences, `azp`, service-account `sub`, operation scope, HTTPS, exact-replay handling and Collection receipt verification. Missing or malformed `player_id` returns 403. A claim that disagrees with a valid settlement command also returns 403. On a receipt read, a valid player identity that does not own the receipt receives 404.
 
-This ADR retains that contract. It does not authorize removing or weakening the claim. Player/onboarding and other routes that do not require a player-bound service actor must not infer one from a client-supplied body or unsigned `X-Player-Id` header. All effect routes still perform the owning-service checks in §5.1.
+**Player snapshots (PR #50).** On `POST /internal/v1/player-snapshots`, Player requires HTTPS, a valid signed JWT with the configured issuer, valid timestamps, both Player public and internal audiences, the Encounter client (`azp`) and service-account `sub`, and `player:snapshot:write`. The signed `player_id` must be a UUID matching the request body’s `playerId`, including on replay. A missing, malformed or mismatched claim returns 403. Player currently performs no Encounter admission lookup.
 
-**Issuance remains unresolved (Q7).** A standard Keycloak client-credentials token identifies the Encounter service and cannot naturally vary its `player_id` claim for each player's settlement. A static per-client mapper is not sufficient. Before integration, IHEB, ASAD and KUMAR must agree and test a trusted mechanism that supplies the per-player claim while preserving the Encounter service identity and the Player contract. A Keycloak extension or a coordinated, reviewed Player contract change are possible directions; neither is selected or implemented here. Until then, do not claim that the proposed realm configuration interoperates with Player settlement.
+This ADR retains that contract. It does not authorize removing or weakening the claim. Player/onboarding and other routes that do not require a player-bound service actor must not infer one from a client-supplied body or unsigned `X-Player-Id` header.
+
+**Q7 remains open.** A static client mapper cannot supply a different signed `player_id` for each player. I propose testing the Keycloak extension described in [PR #58](https://github.com/ibelhaj-unipi/monster-tamers-hollow-parley/pull/58) for Player snapshots, Standing settlement and receipt reads. Keep the configured Encounter service identity, both Player audiences and the scope for the specific operation. The current Player checks bind the token to a player. They do not limit it to a single encounter.
+
+**Proposed recovery rules.** At admission, the issuer verifies user identity and obtains the canonical player UUID from Player. Encounter saves the reservation and idempotency key before requesting delegation. If the response is lost, the same authenticated client may recover the existing matching delegation. Without a recorded grant, a logged-out player must repeat admission. Identity stores the delegation with a fixed expiry. Encounter stores the handle with the operation, never the browser token. Logout permits renewal only for admitted work. Completion, revocation or expiry stops renewal. Previously issued tokens may remain valid until expiry.
+
+ASAD, IHEB and KUMAR still need to agree on the binding proof, maximum retry window and revocation rules. Keep settlement disabled until the real-provider checks in §12 pass.
 
 Unsigned `X-Player-Id`, `X-Encounter-Id` or similar headers are never trusted. Request IDs remain claims to verify against the authoritative records in §5.1.
 
@@ -232,14 +239,14 @@ The Gateway is not an authorization authority for game rules. Services still val
 
 ### 6.1 What Player enforces today vs. this policy
 
-Player `main` now installs `RequiredJwtTimestampValidator`: `exp` and `iat` are mandatory, `exp` must follow `iat`, expiration and future issuance accept at most 30 seconds of skew, and optional `nbf` accepts at most 30 seconds of future skew. The validator has boundary tests. Player's Standing routes also enforce HTTPS, the configured Encounter `azp` and service-account `sub`, a distinct internal audience, route-specific scopes, and the signed `player_id` ownership check. These are implemented Player-side controls; they do not verify a live Keycloak deployment or the Gateway.
+Player `main` now installs `RequiredJwtTimestampValidator`: `exp` and `iat` are mandatory, `exp` must follow `iat`, expiration and future issuance accept at most 30 seconds of skew, and optional `nbf` accepts at most 30 seconds of future skew. The validator has boundary tests. Player's snapshot and Standing routes also enforce HTTPS, the configured Encounter `azp` and service-account `sub`, both the public and internal Player audiences, route-specific scopes, and the signed `player_id` ownership check. These are implemented Player-side controls; they do not verify a live Keycloak deployment or the Gateway.
 
 | Work | Owner | Task |
 |---|---|---|
 | Require the approved public client `azp` at the Gateway and confirm the Player public-route policy matches it without weakening route-specific authorization | ASAD + IHEB | DRAFT-23 |
 | Test Gateway/public-client wrong `azp`, wrong issuer/audience, missing timestamps, and rejection of service tokens on public routes | ASAD + IHEB | DRAFT-23 |
 | Apply and test the same timestamp and public/internal token separation rules in Collection and Encounter | YOUNES, KUMAR | DRAFT-23 (shared checklist) |
-| Validate the proposed issuer, JWKS, audiences, caller identities and player-bound claim against a real disposable Keycloak realm; resolve Q7 before settlement integration | ASAD + IHEB + KUMAR | DRAFT-23, DRAFT-48, PR #9 |
+| Validate the proposed issuer, JWKS, audiences, caller identities and player-bound claim against a real disposable Keycloak realm; resolve Q7 before snapshot and Standing integration | ASAD + IHEB + KUMAR | DRAFT-23, DRAFT-48, PR #9 |
 
 This documentation PR changes no runtime code. The rows above are the implementation plan.
 
@@ -300,7 +307,7 @@ ENCOUNTER_SERVICE_CLIENT_SECRET=replace_with_local_secret
 | Q2 | Is routing Keycloak through the Gateway (`/auth`) acceptable, or does the team prefer the §4 fallback? Must be settled before any shared environment provisions players. | ASAD + IHEB | DRAFT-48 |
 | Q3 | §5.1 gives Collection outbound calls (binding lookups to Encounter and Player), so it now has a client. **YOUNES:** OK with doing these lookups before each effect? **IHEB:** OK with adding `GET /internal/v1/players/{playerId}/onboarding`? | YOUNES, IHEB | DRAFT-49, DRAFT-33 |
 | Q6 | **KUMAR:** OK with Encounter exposing read-only `GET /internal/v1/admissions/{encounterId}` and `GET /internal/v1/results/{encounterId}` for the §5.1 binding checks? | KUMAR | DRAFT-50 |
-| Q7 | Player `main` requires a signed `player_id` claim for Standing settlement/read. Which trusted issuance mechanism provides the per-player claim while preserving Encounter's service identity, or do the Player and service owners agree to a coordinated contract change? Static client-credentials claims are insufficient. | ASAD, IHEB, KUMAR | PR #9, DRAFT-23, DRAFT-48 |
+| Q7 | Can the #58 proposal issue player-bound credentials for snapshots, Standing writes and receipt reads while preserving the configured Encounter identity through recovery? Agree on delegation lifetime and verify with two players before acceptance. | ASAD, IHEB, KUMAR | #18, #50, #58, DRAFT-23, DRAFT-48 |
 | Q8 | Final audience strings (`*-internal` proposed) and each service-account `sub`, which Keycloak generates per environment and must be passed to services as configuration (PR #9's `encounterSubject`). | IHEB, ASAD | DRAFT-48 |
 | Q4 | Final Vue dev origin and port (`http://localhost:5173`?). It is needed for exact redirect URIs and CORS. | ASAD | DRAFT-24 |
 | Q5 | Should US-05 include an account deletion or export path? It isn't in the RED/YELLOW scope as paraphrased; confirm against the Project backlog. | IHEB | DRAFT-07 |
@@ -321,7 +328,7 @@ ENCOUNTER_SERVICE_CLIENT_SECRET=replace_with_local_secret
 - Keycloak adds a container and a database to Compose, with startup ordering via health checks (DRAFT-48).
 - The §5.1 lookups add one internal round-trip per effect, plus three small read-only routes for their owners to build. Settlement is already asynchronous, so the latency doesn't block gameplay.
 
-## 12. Verification plan (executed in DRAFT-23 / DRAFT-48)
+## 12. Verification plan for DRAFT-23 and DRAFT-48
 
 Use a test-only issuer and JWKS in CI, with no real credentials.
 
@@ -345,13 +352,19 @@ Use a test-only issuer and JWKS in CI, with no real credentials.
 | Service token with only the public audience (no internal audience) | 403 |
 | Token with the right `azp` but a different `sub` | 403 |
 | Internal route over plain HTTP | Rejected (HTTPS required) |
-| Service token with both audiences, right caller and scope, and a request matching the source record | 2xx |
+| Service token with both audiences, right caller, scope and any required signed player binding, and a request matching the source record | 2xx |
+| Player snapshot with valid Encounter credentials, matching signed player, valid body and fresh idempotency key for an eligible player | 201 on creation, 200 with the original snapshot on exact replay |
+| Player snapshot with missing, malformed or mismatched signed `player_id`, including on replay | 403, no snapshot created or returned |
+| Standing PUT with a missing, malformed or mismatched signed `player_id` on a valid command, including replay | 403, no Standing change or receipt returned |
+| Standing GET with a missing or malformed signed `player_id` | 403, no receipt returned |
+| Standing GET with a valid signed `player_id` belonging to another player | 404, no receipt disclosed |
+| Q7 proof with two concurrent players on real Keycloak, including lost delegation response, logout and restart between capture and Standing | Recover only the existing matching grant, reject swapped handles and verify a single effect per operation. Expired or revoked grants cannot renew. |
 | Exact replay of an already-settled command while the dependency (e.g. Collection) is down | Original receipt returned; no dependency call |
 | Service token from the wrong calling client (`azp`), even with the scope | 403 |
 | User token carrying an internal audience on a public route (misconfigured realm) | 401 |
 | Internal effect with no actor context (missing `playerId` or `encounterId`) | 400 |
-| Internal effect for an admission/result that doesn't exist (forged actor) | 403, no effect applied |
-| Internal effect whose `playerId`, `resultSeq`, `resultDigest` or outcome differs from the source record (wrong player/result) | 409 `KEY_CONFLICT`, no effect applied |
+| Internal effect with an implemented source lookup for an admission/result that doesn't exist (forged actor) | 403, no effect applied |
+| Authorized request with a valid player binding but a conflicting field in an authoritative source record under the proposed §5.1 lookup | 409 `KEY_CONFLICT`, no effect applied. A failed signed-player check returns 403 before this comparison. |
 | Binding lookup target unreachable | 503 `DEPENDENCY_UNAVAILABLE`, retryable, no effect applied |
 | Another player's resource via `/api/v1/**` | 404 `RESOURCE_NOT_FOUND` |
 | External request to `/internal/**` or `/auth/admin/**` via Gateway | 404 at Gateway, never forwarded |
@@ -365,7 +378,7 @@ Use a test-only issuer and JWKS in CI, with no real credentials.
 
 | Reviewer | Decision | Revision / date |
 |---|---|---|
-| ASAD | Author — PROPOSED | Revision 5, 2026-12-03 |
+| ASAD | Author — PROPOSED | Revision 6, 2026-12-15 |
 | IHEB | AWAITING | — |
 | YOUNES | AWAITING | — |
 | KUMAR | AWAITING | — |
