@@ -8,8 +8,15 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -49,9 +56,7 @@ class CollectionReceiptHttpsTests {
     @BeforeAll
     static void start() throws Exception {
         temporary = Files.createTempDirectory("collection-https-");
-        if (Files.getFileStore(temporary).supportsFileAttributeView("posix")) {
-            Files.setPosixFilePermissions(temporary, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
-        }
+        secureTemporaryDirectory(temporary);
         token = temporary.resolve("token");
         var fixture = OnboardingTlsFixture.create(temporary, "tls", "dns:localhost,ip:127.0.0.1");
         certificate = fixture.certificate();
@@ -75,6 +80,22 @@ class CollectionReceiptHttpsTests {
             try (var output = exchange.getResponseBody()) { output.write(bytes); }
         });
         server.start();
+    }
+
+    private static void secureTemporaryDirectory(Path directory) throws Exception {
+        if (Files.getFileAttributeView(directory, PosixFileAttributeView.class) != null) {
+            Files.setPosixFilePermissions(directory, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+            return;
+        }
+        var aclView = Files.getFileAttributeView(directory, AclFileAttributeView.class);
+        if (aclView == null) throw new UnsupportedOperationException("No supported ACL view for the temporary TLS directory");
+        var owner = Files.getOwner(directory);
+        var ownerOnly = AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(owner)
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                .build();
+        aclView.setAcl(List.of(ownerOnly));
     }
 
     @BeforeEach

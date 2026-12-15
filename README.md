@@ -2,12 +2,14 @@
 
 ## Get Started
 
-The current local Compose scaffold defines a one-shot Player database migrator, the Player Service, and its dedicated PostgreSQL database. It is an interim development stack, not a complete backend or a statement of professor compliance. The Player Service has no host-published port. The app receives runtime DB credentials only; the one-shot migrator receives the schema-migration credentials.
+The default Compose scaffold defines the Player Service and its dedicated PostgreSQL database. The local demo script prepares an opt-in HTTPS backend with Player, Collection, Keycloak and the Gateway. The frontend runs outside Docker and calls only the Gateway. This is an integration slice, not a complete backend or a statement of professor compliance.
 
 ### Prerequisites
 
-- Git.
+- Git and PowerShell 7.
 - Docker Engine with Docker Compose v2, with a running daemon accessible to your user.
+- Java 21 (the JDK supplies `keytool` for the local service trust store).
+- Node.js 20.19 or newer for the frontend.
 - Java 21 for running the Player Service Maven build locally. The Maven wrapper is included, so a separate Maven installation is not required.
 - Python 3 for the component test suite.
 - A Docker daemon accessible to Testcontainers when running the Maven integration tests.
@@ -15,15 +17,33 @@ The current local Compose scaffold defines a one-shot Player database migrator, 
 
 ### Setup
 
-Clone the repository and enter its directory. Create local environment configuration from the example, then replace its placeholders with local values before starting Compose:
+From the repository root, prepare and start the local HTTPS backend:
 
 ```sh
-git clone <repository-url>
-cd monster-tamers-hollow-parley
-cp .env.example .env
+pwsh -File scripts/start-local-demo.ps1
 ```
 
-Use distinct values for the PostgreSQL bootstrap administrator, Flyway migration role, and application runtime role. PostgreSQL receives these values during one-time role initialization, including the migration password; the long-running Player Service receives only the runtime database credentials, while the one-shot migrator receives the migration credentials. The bootstrap administrator credential is not passed to either application container. Docker-daemon administrators can inspect container environments, so this is local development configuration, not production secret management. Configure the OIDC settings for the identity provider in your local environment. Keep `.env` private and never commit it.
+The script generates separate database passwords, local certificates and a Java trust store under the ignored `.local-demo/` directory. It validates the Compose configuration and waits for the services to become healthy. Docker-daemon administrators can inspect container environments; this is local development configuration, not production secret management. The Keycloak realm enables browser signup, Authorization Code + PKCE, and the public Gateway/Player/Collection audiences. Keycloak has no host-published port.
+
+Before signing in, add `.local-demo/tls/gateway.pem` to your browser or operating system's trusted roots and check that its SHA-256 fingerprint matches the one printed by the script. Keep browser certificate validation enabled; do not bypass its warning.
+
+```sh
+cd frontend
+npm ci
+npm run dev -- --port 5174
+```
+
+Open `http://localhost:5174`. Sign-up and sign-in redirect to Keycloak through `https://localhost:8444/auth`. Player provisioning, Charter selection, catalogue/collection reads and saving a team route through the HTTPS Gateway. The local Collection starter-grant client remains disabled by default, so a new account can show onboarding as pending and its collection will be empty until the approved service-token setup is enabled.
+
+For the disposable opt-in starter-to-team rehearsal, follow [the browser demo runbook](docs/demo/browser-demo.md) after PR #48 is merged. It creates local service-account credentials under `.local-demo/` and enables starter traffic only through the explicit demo overlays; the default stack remains disabled.
+
+Stop the backend without deleting its databases:
+
+```sh
+docker compose --project-name hollow-parley-demo --env-file .local-demo/demo.env --env-file .local-demo/demo.backend.env -f compose.yaml -f compose.backend.yaml down
+```
+
+`down` preserves the named Player and Collection database volumes. Do not add `--volumes` if you want to keep local data.
 
 ### Build and tests
 
@@ -62,6 +82,8 @@ Independent Player and Collection jobs build the runtime images from their servi
 The gate fixture job scans two disposable images from a temporary build context. It checks that the clean image passes and that the image containing a checksum-pinned Log4j test JAR fails with the vulnerability exit code and reports CVE-2021-44228. The fixture images are never started or shipped.
 
 Both runtime images use the same digest-pinned Temurin Java 21 JRE on Alpine. CI starts each built image as UID/GID 10001 with a read-only filesystem and checks Java, CA bundles and an HTTPS response using a disposable certificate and PostgreSQL instance. The separate Collection job runs Maven verification and SpotBugs.
+
+The Gateway job runs `../mvnw -B clean verify` from `gateway/` and verifies the opt-in Gateway/Keycloak Compose configuration. The backend Compose smoke starts Gateway and Keycloak with Player and Collection, then checks their hardened container settings, imported realm JWKS route, unauthenticated API rejection, and CORS preflight.
 
 ### Compose operations
 
@@ -120,16 +142,16 @@ Mount only the Player service token in that directory as `token`. Give UID/GID `
 ### Integration points
 
 - **Encounter:** Add its verified image, one-shot migrator and private PostgreSQL network and volume once Kumar's implementation lands. Attach the application to the backend network after its contracts are reviewed.
-- **Gateway and Keycloak:** Gateway will be the external HTTPS entry point. Route only reviewed public APIs and connect Gateway to the backend network. Run Keycloak with its own private database network. Configure the approved issuer, JWKS, service audiences and per-origin certificate pins before enabling backend calls. Collection verifies JWKS certificate trust and hostname and requires a matching leaf pin.
+- **Gateway and Keycloak:** The opt-in backend overlay runs Gateway and Keycloak on the backend network. Gateway routes the reviewed public API and Keycloak public auth paths only, verifies backend TLS against the mounted service certificates, and denies private paths. Keycloak bootstrap credentials are supplied through `.env.backend`; its imported realm has no stored user credentials. Configure the approved issuer, JWKS, service audiences and per-origin certificate pins before enabling backend calls. Collection verifies JWKS certificate trust and hostname and requires a matching leaf pin.
 - **Vue:** Configure the browser client with Gateway's public HTTPS URL and approved login flow once those contracts land.
 
 ### Repository structure
 
 - `services/player-service/`: Player Service Spring Boot application, Maven wrapper, database migration, and tests.
 - `services/collection-service/`: Collection service foundation, catalogue and migrations.
-- `gateway/`: API Gateway area; no Gateway is included in the current stack.
+- `gateway/`: API Gateway application and container image.
 - `frontend/`: frontend area; no frontend is included in the current stack.
-- `infrastructure/`: PostgreSQL initialization SQL. Certificate and Keycloak configuration are not included yet.
+- `infrastructure/`: PostgreSQL initialization SQL and the Keycloak realm import.
 - `tests/component/`, `tests/integration/`, and `tests/performance/`: component, integration, and performance test areas.
 - `docs/api/`: the Player Service OpenAPI specification. Architecture, completed-backlog, and testing documentation are not included yet. The local recovery workspace also contains professor source documents and an internal traceability record; neither is part of the initial publication. The professor documents remain excluded until redistribution permission is confirmed.
 - `docs/team-handover.md`: team-facing status, architecture ownership, collaboration workflow, and proposed work split.

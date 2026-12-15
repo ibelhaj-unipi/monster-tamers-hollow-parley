@@ -1,0 +1,73 @@
+name: Frontend checks
+
+# Runs for every pull request that touches the frontend or the Gateway contract,
+# whatever its base branch (stacked PRs included), and for pushes to main.
+on:
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - 'docs/api/gateway.openapi.yaml'
+      - '.github/workflows/frontend.yml'
+      - 'docs/workflows/frontend.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - 'docs/api/gateway.openapi.yaml'
+      - '.github/workflows/frontend.yml'
+      - 'docs/workflows/frontend.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check workflow documentation parity
+        working-directory: .
+        run: cmp .github/workflows/frontend.yml docs/workflows/frontend.yml
+
+      # No dependency cache, matching the main CI workflow.
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check generated API types match the Gateway spec
+        run: |
+          npm run gen:api
+          git diff --exit-code -- src/api/schema.d.ts
+
+      - name: Type-check
+        run: npm run type-check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit and component tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Audit shipped dependencies
+        run: npm audit --omit=dev --audit-level=high

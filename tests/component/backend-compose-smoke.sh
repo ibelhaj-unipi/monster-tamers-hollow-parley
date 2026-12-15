@@ -26,20 +26,30 @@ trap cleanup EXIT
 
 umask 077
 { cat .env.example; printf '\n'; cat .env.backend.example; } |
-  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION)_TLS_.*_FILE|COLLECTION_OIDC_.*|COLLECTION_(JWKS|PLAYER)_TLS_CERTIFICATE_SHA256)=' > "$fixture/smoke.env"
-for service in player collection; do
+  grep -vE '^((PLAYER|COLLECTION)_DB_.*_PASSWORD|(PLAYER|COLLECTION|GATEWAY)_TLS_.*_FILE|DEV_TRUSTSTORE_(FILE|PASSWORD)|COLLECTION_OIDC_.*|COLLECTION_(JWKS|PLAYER)_TLS_CERTIFICATE_SHA256)=' > "$fixture/smoke.env"
+printf 'GATEWAY_HOST_PORT=0\n' >> "$fixture/smoke.env"
+for service in gateway player collection; do
   prefix=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
-  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$service-service" \
-    -addext "subjectAltName=DNS:$service-service" \
+  if [[ "$service" == gateway ]]; then
+    subject="/CN=localhost"
+    san="subjectAltName=DNS:localhost,DNS:gateway,IP:127.0.0.1"
+  else
+    subject="/CN=$service-service"
+    san="subjectAltName=DNS:$service-service"
+  fi
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "$subject" \
+    -addext "$san" \
     -keyout "$fixture/$service.key" -out "$fixture/$service.pem" 2>/dev/null
   sudo chown 10001:10001 "$fixture/$service.key"
   chmod 644 "$fixture/$service.pem"
   {
     printf '%s_TLS_CERTIFICATE_FILE=%s/%s.pem\n' "$prefix" "$fixture" "$service"
     printf '%s_TLS_PRIVATE_KEY_FILE=%s/%s.key\n' "$prefix" "$fixture" "$service"
-    for role in ADMIN MIGRATION RUNTIME; do
-      printf '%s_DB_%s_PASSWORD=%s\n' "$prefix" "$role" "$(openssl rand -hex 24)"
-    done
+    if [[ "$service" != gateway ]]; then
+      for role in ADMIN MIGRATION RUNTIME; do
+        printf '%s_DB_%s_PASSWORD=%s\n' "$prefix" "$role" "$(openssl rand -hex 24)"
+      done
+    fi
   } >> "$fixture/smoke.env"
 done
 
@@ -69,6 +79,10 @@ keytool -importcert -noprompt -alias smoke-identity -storetype PKCS12 \
 keytool -importcert -noprompt -alias smoke-player -storetype PKCS12 \
   -keystore "$fixture/backend-trust.p12" -storepass changeit -file "$fixture/player.pem"
 chmod 644 "$fixture/backend-trust.p12"
+{
+  printf 'DEV_TRUSTSTORE_FILE=%s/backend-trust.p12\n' "$fixture"
+  printf 'DEV_TRUSTSTORE_PASSWORD=changeit\n'
+} >> "$fixture/smoke.env"
 python3 tests/component/player-lifecycle-fixture.py "$fixture" "$issuer" "$audience" "$collection_audience"
 
 cat > "$fixture/probe.yaml" <<EOF_PROBE
@@ -124,9 +138,52 @@ EOF_PROBE
   all(.services | to_entries[];
     if (.key == "player-service" or .key == "collection-service")
     then (.value.ports | length == 1 and .[0].host_ip == "127.0.0.1" and .[0].target == 8443)
+    elif .key == "gateway"
+    then (.value.ports | length == 1 and .[0].host_ip == "127.0.0.1" and .[0].target == 8443)
     else (.value.ports // [] | length == 0)
     end)' >/dev/null
 "${compose[@]}" up --build --wait --wait-timeout 180
+
+gateway=$("${compose[@]}" ps -q gateway)
+keycloak=$("${compose[@]}" ps -q keycloak)
+test -n "$gateway"
+test -n "$keycloak"
+docker inspect "$gateway" | jq -e '.[0] |
+  .State.Status == "running" and
+  .HostConfig.ReadonlyRootfs and
+  (.HostConfig.CapDrop | index("ALL") != null) and
+  (.HostConfig.PortBindings | keys == ["8443/tcp"] and
+    (.["8443/tcp"] | length == 1 and .[0].HostIp == "127.0.0.1"))' >/dev/null
+docker inspect "$keycloak" | jq -e '.[0] |
+  .State.Health.Status == "healthy" and
+  (.HostConfig.CapDrop | index("ALL") != null) and
+  (.HostConfig.PortBindings | length == 0)' >/dev/null
+gateway_address=$("${compose[@]}" port gateway 8443)
+gateway_port=${gateway_address##*:}
+gateway_url="https://localhost:$gateway_port"
+gateway_curl=(curl --silent --show-error --noproxy '*' --max-time 5
+  --cacert "$fixture/gateway.pem" --resolve "localhost:$gateway_port:127.0.0.1")
+gateway_jwks_status=000
+for attempt in {1..60}; do
+  gateway_jwks_status=$("${gateway_curl[@]}" \
+    -o "$fixture/gateway-jwks.json" -w '%{http_code}' \
+    "$gateway_url/auth/realms/hollow-parley/protocol/openid-connect/certs" || true)
+  [[ "$gateway_jwks_status" == 200 ]] && break
+  sleep 2
+done
+test "$gateway_jwks_status" = 200
+jq -e '.keys | length > 0' "$fixture/gateway-jwks.json" >/dev/null
+gateway_auth_status=$("${gateway_curl[@]}" \
+  -o /dev/null -w '%{http_code}' "$gateway_url/api/v1/players/me/state")
+test "$gateway_auth_status" = 401
+gateway_cors_status=$("${gateway_curl[@]}" \
+  -D "$fixture/gateway-cors.headers" -o /dev/null -w '%{http_code}' -X OPTIONS \
+  -H 'Origin: http://localhost:5174' \
+  -H 'Access-Control-Request-Method: GET' \
+  "$gateway_url/api/v1/players/me/state")
+test "$gateway_cors_status" = 200
+grep -iq '^access-control-allow-origin: http://localhost:5174' "$fixture/gateway-cors.headers"
+echo "Gateway and Keycloak verified: loopback-only hardened containers, imported realm JWKS, unauthenticated API rejection, and allowed CORS preflight."
 
 probe() {
   local service=$1 trust=$2 endpoint=$3

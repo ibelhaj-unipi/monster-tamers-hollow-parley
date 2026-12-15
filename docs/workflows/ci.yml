@@ -124,6 +124,23 @@ jobs:
         working-directory: services/collection-service
         run: sh ./mvnw -B clean verify spotbugs:check
 
+  gateway:
+    name: Gateway checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Gateway Maven tests and package
+        working-directory: gateway
+        run: ../mvnw -B clean verify
+      - name: Run Gateway and Keycloak Compose component tests
+        run: python3 -m unittest discover -s tests/component/player-service -p 'test_backend_compose_configuration.py' -v
   encounter-service:
     name: Encounter Service checks
     runs-on: ubuntu-24.04
@@ -190,7 +207,7 @@ jobs:
           retention-days: 7
 
   backend-compose:
-    name: Player and Collection Compose smoke
+    name: Player, Collection, Gateway and Keycloak Compose smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

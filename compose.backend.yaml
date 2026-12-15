@@ -16,7 +16,105 @@ x-collection-process: &collection-process
   cap_drop:
     - ALL
 
+x-gateway-image: &gateway-image
+  image: gateway:local
+  build:
+    context: ./gateway
+    dockerfile: Dockerfile
+
+x-gateway-process: &gateway-process
+  <<: *gateway-image
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3.3
+    command: ["start", "--import-realm"]
+    user: "1000:1000"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000
+      - /opt/keycloak/data:rw,noexec,nosuid,size=256m,uid=1000,gid=1000
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:?Set KEYCLOAK_ADMIN_USERNAME in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080/auth}
+    volumes:
+      - type: bind
+        source: ./infrastructure/keycloak/hollow-parley-realm.json
+        target: /opt/keycloak/data/import/hollow-parley-realm.json
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      - backend
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, "/usr/bin/bash", "-c", ":</dev/tcp/127.0.0.1/9000"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+  gateway:
+    <<: *gateway-process
+    restart: unless-stopped
+    networks:
+      - backend
+      - gateway-edge
+    ports:
+      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_HOST_PORT:-8443}:8443"
+    environment:
+      GATEWAY_PORT: "8443"
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: /run/tls/server.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /run/tls/server.key
+      GATEWAY_OIDC_ISSUER: ${KEYCLOAK_PUBLIC_URL:-https://localhost:8443/auth}/realms/hollow-parley
+      GATEWAY_OIDC_JWK_SET_URI: http://keycloak:8080/auth/realms/hollow-parley/protocol/openid-connect/certs
+      GATEWAY_OIDC_AUDIENCE: hollow-parley-gateway
+      GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS:-http://localhost:5173}
+      PLAYER_SERVICE_URI: https://player-service:8443
+      COLLECTION_SERVICE_URI: https://collection-service:8443
+      KEYCLOAK_SERVICE_URI: http://keycloak:8080
+      SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_0: /run/tls/player.pem
+      SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_SSL_TRUSTED_X509_CERTIFICATES_1: /run/tls/collection.pem
+    volumes:
+      - type: bind
+        source: ${GATEWAY_TLS_CERTIFICATE_FILE:?Set the Gateway server certificate file}
+        target: /run/tls/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${GATEWAY_TLS_PRIVATE_KEY_FILE:?Set the Gateway server private key file}
+        target: /run/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAYER_TLS_CERTIFICATE_FILE:?Set the Player server certificate file}
+        target: /run/tls/player.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${COLLECTION_TLS_CERTIFICATE_FILE:?Set the Collection server certificate file}
+        target: /run/tls/collection.pem
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
   player-postgres:
     networks:
       - player-data
@@ -32,6 +130,7 @@ services:
       - player-data
       - backend
     environment:
+      JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/tls/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=${DEV_TRUSTSTORE_PASSWORD:?Set DEV_TRUSTSTORE_PASSWORD}"
       SERVER_PORT: "8443"
       SERVER_SSL_ENABLED: "true"
       SERVER_SSL_CERTIFICATE: /run/tls/server.pem
@@ -52,6 +151,11 @@ services:
       - type: bind
         source: ${COLLECTION_TLS_CERTIFICATE_FILE:?Set the Collection server certificate file}
         target: /run/tls/collection.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DEV_TRUSTSTORE_FILE:?Set the local service truststore file}
+        target: /run/tls/truststore.p12
         read_only: true
         bind: {create_host_path: false}
     healthcheck:
@@ -115,6 +219,7 @@ services:
       - collection-data
       - backend
     environment:
+      JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/run/tls/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=${DEV_TRUSTSTORE_PASSWORD:?Set DEV_TRUSTSTORE_PASSWORD}"
       COLLECTION_DB_URL: jdbc:postgresql://collection-postgres:5432/${COLLECTION_DB_NAME:?Set COLLECTION_DB_NAME}
       COLLECTION_DB_RUNTIME_USER: ${COLLECTION_DB_RUNTIME_USER:?Set COLLECTION_DB_RUNTIME_USER}
       COLLECTION_DB_RUNTIME_PASSWORD: ${COLLECTION_DB_RUNTIME_PASSWORD:?Set COLLECTION_DB_RUNTIME_PASSWORD}
@@ -145,6 +250,11 @@ services:
         target: /run/tls/server.key
         read_only: true
         bind: {create_host_path: false}
+      - type: bind
+        source: ${DEV_TRUSTSTORE_FILE:?Set the local service truststore file}
+        target: /run/tls/truststore.p12
+        read_only: true
+        bind: {create_host_path: false}
     depends_on:
       collection-postgres:
         condition: service_healthy
@@ -158,6 +268,7 @@ services:
       start_period: 20s
 
 networks:
+  gateway-edge: {}
   player-data:
     internal: true
   collection-data:
