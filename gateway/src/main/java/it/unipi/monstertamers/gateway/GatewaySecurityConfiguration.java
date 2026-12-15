@@ -17,7 +17,7 @@ import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.web.server.SecurityWebFilterChain;
-import org.springframework.security.web.server.authentication.HttpStatusServerEntryPoint;
+import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsConfigurationSource;
@@ -31,6 +31,8 @@ import java.util.List;
 public class GatewaySecurityConfiguration {
     @Bean
     SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
+        ServerAuthenticationEntryPoint unauthorized = (exchange, failure) ->
+            GatewayErrorHandler.write(exchange, HttpStatus.UNAUTHORIZED);
         return http
             .csrf(ServerHttpSecurity.CsrfSpec::disable)
             .cors(cors -> {})
@@ -41,8 +43,11 @@ public class GatewaySecurityConfiguration {
                 .pathMatchers("/api/v1/**").authenticated()
                 .anyExchange().denyAll())
             .exceptionHandling(exceptions -> exceptions
-                .authenticationEntryPoint(new HttpStatusServerEntryPoint(HttpStatus.UNAUTHORIZED)))
-            .oauth2ResourceServer(resource -> resource.jwt(jwt -> {}))
+                .authenticationEntryPoint(unauthorized)
+                .accessDeniedHandler((exchange, failure) -> GatewayErrorHandler.write(exchange, HttpStatus.FORBIDDEN)))
+            .oauth2ResourceServer(resource -> resource
+                .authenticationEntryPoint(unauthorized)
+                .jwt(jwt -> {}))
             .build();
     }
 
@@ -55,6 +60,7 @@ public class GatewaySecurityConfiguration {
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
             new JwtIssuerValidator(issuer),
             timestampValidator(Clock.systemUTC()),
+            subjectValidator(),
             audienceValidator(audience),
             authorizedPartyValidator()));
         return decoder;
@@ -78,7 +84,7 @@ public class GatewaySecurityConfiguration {
         return source;
     }
 
-    private static OAuth2TokenValidator<Jwt> timestampValidator(Clock clock) {
+    static OAuth2TokenValidator<Jwt> timestampValidator(Clock clock) {
         Duration skew = Duration.ofSeconds(30);
         JwtTimestampValidator timestamps = new JwtTimestampValidator(skew);
         timestamps.setClock(clock);
@@ -97,8 +103,14 @@ public class GatewaySecurityConfiguration {
         });
     }
 
-    private static OAuth2TokenValidator<Jwt> audienceValidator(String audience) {
-        return token -> token.getAudience().contains(audience)
+    static OAuth2TokenValidator<Jwt> subjectValidator() {
+        return token -> token.getClaims().get(JwtClaimNames.SUB) instanceof String subject && !subject.isBlank()
+            ? OAuth2TokenValidatorResult.success()
+            : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Subject is required", null));
+    }
+
+    static OAuth2TokenValidator<Jwt> audienceValidator(String audience) {
+        return token -> token.getAudience() != null && token.getAudience().contains(audience)
             ? OAuth2TokenValidatorResult.success()
             : OAuth2TokenValidatorResult.failure(
                 new OAuth2Error("invalid_token", "Required audience is missing", null));
