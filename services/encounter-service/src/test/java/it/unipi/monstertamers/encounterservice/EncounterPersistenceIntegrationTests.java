@@ -539,7 +539,9 @@ class EncounterPersistenceIntegrationTests {
 
 		// Collection unavailable: the intent stays PENDING, the result and gate are untouched, Player is not called.
 		doThrow(RemoteCallException.unavailable()).when(capturePort).put(any());
+		doThrow(RemoteCallException.unavailable()).when(capturePort).get(encounterId, player.playerId());
 		assertThat(settlementService.processOne(encounterId)).isEqualTo(SettlementService.Result.PENDING);
+		verify(capturePort).get(encounterId, player.playerId());
 		verify(standingPort, never()).put(any());
 		assertThat(jdbc.queryForObject("SELECT status FROM encounter_service.settlement_intents WHERE encounter_id = ?",
 				String.class, encounterId)).isEqualTo("PENDING");
@@ -554,7 +556,9 @@ class EncounterPersistenceIntegrationTests {
 		reset(capturePort);
 		doReturn(receipt).when(capturePort).put(any());
 		doThrow(new RemoteCallException(409, "SEQUENCE_GAP", true)).when(standingPort).put(any());
+		doThrow(RemoteCallException.unavailable()).when(standingPort).get(encounterId, player.playerId());
 		assertThat(settlementService.processOne(encounterId)).isEqualTo(SettlementService.Result.PENDING);
+		verify(standingPort).get(encounterId, player.playerId());
 		assertThat(jdbc.queryForObject("SELECT collection_receipt_digest FROM encounter_service.settlement_intents "
 				+ "WHERE encounter_id = ?", String.class, encounterId)).isEqualTo(ReceiptDigests.collectionReceipt(receipt));
 
@@ -595,9 +599,12 @@ class EncounterPersistenceIntegrationTests {
 		OperationView two = encounterService.admit(player, "seq-2", admitRequest(secondSighting));
 
 		doThrow(RemoteCallException.unavailable()).when(capturePort).put(any());
+		doThrow(RemoteCallException.unavailable()).when(capturePort).get(any(), any());
 		jdbc.update("UPDATE encounter_service.settlement_intents SET next_attempt_at = now() WHERE player_id = ?",
 				player.playerId());
 		assertThat(settlementService.processDue(50)).isZero();
+		verify(capturePort).get(one.encounterId(), player.playerId());
+		verify(capturePort, never()).get(two.encounterId(), player.playerId());
 		// Only the first intent was attempted; the second waits behind it.
 		assertThat(jdbc.queryForObject("SELECT attempts FROM encounter_service.settlement_intents WHERE encounter_id = ?",
 				Integer.class, one.encounterId())).isEqualTo(1);

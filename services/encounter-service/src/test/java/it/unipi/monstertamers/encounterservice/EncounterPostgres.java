@@ -29,7 +29,7 @@ final class EncounterPostgres {
 			.withEnv("ENCOUNTER_DB_RUNTIME_USER", RUNTIME_USER)
 			.withEnv("ENCOUNTER_DB_RUNTIME_PASSWORD", RUNTIME_PASSWORD)
 			.withCopyFileToContainer(MountableFile.forHostPath(
-					Path.of(System.getProperty("user.dir")).resolve("db/encounter-init.sql").toAbsolutePath()),
+					Path.of(System.getProperty("user.dir")).resolve("db/encounter-init.sql").toAbsolutePath(), 0644),
 					"/docker-entrypoint-initdb.d/10-encounter-roles.sql");
 	}
 
