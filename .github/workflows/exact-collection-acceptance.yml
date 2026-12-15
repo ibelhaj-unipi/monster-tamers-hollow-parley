@@ -1,0 +1,25 @@
+name: Exact Collection acceptance runner
+
+on:
+  pull_request:
+    paths:
+      - 'tests/integration/player-collection/**'
+      - '.github/workflows/exact-collection-acceptance.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/integration/player-collection/**'
+      - '.github/workflows/exact-collection-acceptance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  runner-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests/integration/player-collection -v
