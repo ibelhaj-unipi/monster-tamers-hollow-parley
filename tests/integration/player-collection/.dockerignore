@@ -1,0 +1,5 @@
+**
+!app-entrypoint.sh
+!.local/
+!.local/player.jar
+!.local/collection.jar

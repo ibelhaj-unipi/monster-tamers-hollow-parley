@@ -1,0 +1,222 @@
+name: monster-tamers-integration
+
+x-player-env: &player-env
+  PLAYER_DB_URL: jdbc:postgresql://player-db:5432/player_db?sslmode=verify-full&sslrootcert=/trust/database.pem
+  PLAYER_DB_MIGRATION_USER: player_migrator
+  PLAYER_DB_RUNTIME_USER: player_runtime
+  PLAYER_OIDC_ISSUER: https://identity:8443
+  PLAYER_OIDC_JWK_SET_URI: https://identity:8443/jwks
+  PLAYER_OIDC_AUDIENCE: player-test
+
+x-collection-env: &collection-env
+  COLLECTION_DB_URL: jdbc:postgresql://collection-db:5432/collection_db?sslmode=verify-full&sslrootcert=/trust/database.pem
+  COLLECTION_DB_MIGRATION_USER: collection_migrator
+  COLLECTION_DB_RUNTIME_USER: collection_runtime
+  COLLECTION_OIDC_ISSUER: https://identity:8443
+  COLLECTION_OIDC_JWK_SET_URI: https://identity:8443/jwks
+  COLLECTION_OIDC_AUDIENCE: collection-service
+
+services:
+  identity:
+    image: python:3.12.12-alpine3.22
+    user: '10001:10001'
+    group_add: ['${FIXTURE_GID:?Run prepare.py}']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      NO_PROXY: '${NO_PROXY:-},identity,player,collection,player-db,collection-db,localhost,127.0.0.1'
+      no_proxy: '${no_proxy:-},identity,player,collection,player-db,collection-db,localhost,127.0.0.1'
+    command: [python, /app/identity.py]
+    volumes:
+      - ./identity.py:/app/identity.py:ro
+      - ./.local/identity:/fixture:ro
+    networks: [integration]
+
+  player-db:
+    image: postgres:16-alpine
+    group_add: ['${FIXTURE_GID:?}']
+    environment:
+      SERVICE: PLAYER
+      POSTGRES_DB: player_db
+      POSTGRES_USER: bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap-password
+      PLAYER_DB_MIGRATION_USER: player_migrator
+      PLAYER_DB_RUNTIME_USER: player_runtime
+    entrypoint: [/bin/sh, /integration/db-entrypoint.sh]
+    volumes:
+      - player-data:/var/lib/postgresql/data
+      - ./db-entrypoint.sh:/integration/db-entrypoint.sh:ro
+      - ./pg_hba.conf:/etc/postgresql/integration-hba.conf:ro
+      - ../../../infrastructure/postgres/player-init.sql:/docker-entrypoint-initdb.d/roles.sql:ro
+      - ./.local/player-db:/fixture:ro
+    secrets:
+      - source: player-bootstrap
+        target: bootstrap-password
+      - source: player-migration
+        target: migration-password
+      - source: player-runtime
+        target: runtime-password
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U bootstrap -d player_db]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [integration]
+
+  collection-db:
+    image: postgres:16-alpine
+    group_add: ['${FIXTURE_GID:?}']
+    environment:
+      SERVICE: COLLECTION
+      POSTGRES_DB: collection_db
+      POSTGRES_USER: bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap-password
+      COLLECTION_DB_MIGRATION_USER: collection_migrator
+      COLLECTION_DB_RUNTIME_USER: collection_runtime
+    entrypoint: [/bin/sh, /integration/db-entrypoint.sh]
+    volumes:
+      - collection-data:/var/lib/postgresql/data
+      - ./db-entrypoint.sh:/integration/db-entrypoint.sh:ro
+      - ./pg_hba.conf:/etc/postgresql/integration-hba.conf:ro
+      - ../../../services/collection-service/db/collection-init.sql:/docker-entrypoint-initdb.d/roles.sql:ro
+      - ./.local/collection-db:/fixture:ro
+    secrets:
+      - source: collection-bootstrap
+        target: bootstrap-password
+      - source: collection-migration
+        target: migration-password
+      - source: collection-runtime
+        target: runtime-password
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U bootstrap -d collection_db]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [integration]
+
+  player-migrate:
+    build:
+      context: .
+      dockerfile: Runtime.Dockerfile
+      args: {JAR: .local/player.jar}
+    image: monster-tamers-test-player:local
+    group_add: ['${FIXTURE_GID:?}']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      <<: *player-env
+      SERVICE: PLAYER
+      MODE: migrate
+      MIGRATION_MAIN: it.unipi.monstertamers.playerservice.PlayerMigrationCommand
+    volumes: [./.local/player-db/server.pem:/trust/database.pem:ro]
+    secrets:
+      - source: player-migration
+        target: migration-password
+    depends_on:
+      player-db: {condition: service_healthy}
+    networks: [integration]
+
+  collection-migrate:
+    build:
+      context: .
+      dockerfile: Runtime.Dockerfile
+      args: {JAR: .local/collection.jar}
+    image: monster-tamers-test-collection:local
+    group_add: ['${FIXTURE_GID:?}']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      <<: *collection-env
+      SERVICE: COLLECTION
+      MODE: migrate
+      MIGRATION_MAIN: it.unipi.monstertamers.collectionservice.CollectionMigrationCommand
+    volumes: [./.local/collection-db/server.pem:/trust/database.pem:ro]
+    secrets:
+      - source: collection-migration
+        target: migration-password
+    depends_on:
+      collection-db: {condition: service_healthy}
+    networks: [integration]
+
+  player:
+    image: monster-tamers-test-player:local
+    group_add: ['${FIXTURE_GID:?}']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      <<: *player-env
+      SERVICE: PLAYER
+      MODE: runtime
+      SERVER_PORT: '8443'
+      SERVER_SSL_ENABLED: 'true'
+      SERVER_SSL_KEY_STORE: file:/tls/server.p12
+      SERVER_SSL_KEY_STORE_PASSWORD: '${PLAYER_TLS_PASSWORD:?}'
+      SERVER_SSL_KEY_STORE_TYPE: PKCS12
+      JAVA_TOOL_OPTIONS: '-Djavax.net.ssl.trustStore=/trust/trust.p12 -Djavax.net.ssl.trustStorePassword=${TRUST_PASSWORD:?} -Djavax.net.ssl.trustStoreType=PKCS12'
+      PLAYER_ONBOARDING_COLLECTION_SUBJECT: collection-account
+      PLAYER_ONBOARDING_COLLECTION_ORIGIN: https://collection:8443
+      PLAYER_ONBOARDING_COLLECTION_TOKEN_FILE: /run/player-token
+      PLAYER_ONBOARDING_COLLECTION_CERTIFICATE: /trust/collection.pem
+    volumes:
+      - ./.local/player:/tls:ro
+      - ./.local/player-db/server.pem:/trust/database.pem:ro
+      - ./.local/trust.p12:/trust/trust.p12:ro
+      - ./.local/collection/server.pem:/trust/collection.pem:ro
+      - ./.local/player-token:/run/player-token:ro
+    secrets:
+      - source: player-runtime
+        target: runtime-password
+    ports: ['127.0.0.1::8443']
+    depends_on:
+      identity: {condition: service_started}
+      player-migrate: {condition: service_completed_successfully}
+    networks: [integration]
+
+  collection:
+    image: monster-tamers-test-collection:local
+    group_add: ['${FIXTURE_GID:?}']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      <<: *collection-env
+      SERVICE: COLLECTION
+      MODE: runtime
+      SERVER_PORT: '8443'
+      SERVER_SSL_ENABLED: 'true'
+      COLLECTION_TLS_CERTIFICATE: /tls/server.pem
+      COLLECTION_TLS_PRIVATE_KEY: /tls/server.key
+      JAVA_TOOL_OPTIONS: '-Djavax.net.ssl.trustStore=/trust/trust.p12 -Djavax.net.ssl.trustStorePassword=${TRUST_PASSWORD:?} -Djavax.net.ssl.trustStoreType=PKCS12'
+    volumes:
+      - ./.local/collection:/tls:ro
+      - ./.local/collection-db/server.pem:/trust/database.pem:ro
+      - ./.local/trust.p12:/trust/trust.p12:ro
+    secrets:
+      - source: collection-runtime
+        target: runtime-password
+    ports: ['127.0.0.1::8443']
+    depends_on:
+      identity: {condition: service_started}
+      collection-migrate: {condition: service_completed_successfully}
+    networks: [integration]
+
+networks:
+  integration: {internal: true}
+volumes:
+  player-data:
+  collection-data:
+secrets:
+  player-bootstrap: {file: ./.local/player-bootstrap-password}
+  player-migration: {file: ./.local/player-migration-password}
+  player-runtime: {file: ./.local/player-runtime-password}
+  collection-bootstrap: {file: ./.local/collection-bootstrap-password}
+  collection-migration: {file: ./.local/collection-migration-password}
+  collection-runtime: {file: ./.local/collection-runtime-password}
