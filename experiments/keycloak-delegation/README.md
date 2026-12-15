@@ -41,7 +41,7 @@ Encounter still needs an operation-aware credential adapter and durable grant li
 
 ## Reproduce the real-provider proof
 
-The runner needs a checkout containing the reconciled browser/Gateway application (the exact tested commit is recorded in `integration/application-commit.txt`) and a pristine Keycloak 26.3.3 distribution. Build Gateway and all three service JARs from that checkout first. This dependency is explicit because Gateway is not on current main. Publish the recorded application commit before opening the provider PR; the real CI job checks out that SHA and must fail if it is unavailable.
+The runner checks out the public application commit recorded in `integration/application-commit.txt` and a pristine Keycloak 26.3.3 distribution. It builds Gateway and all three service JARs from that exact checkout. The pin must remain a reachable commit; the CI checkout is intentionally strict and fails if it is unavailable.
 
 ```sh
 export JAVA_HOME=/path/to/jdk-21
@@ -68,4 +68,4 @@ The proof uses real Keycloak signing, real PostgreSQL storage, Player and Collec
 
 An expired delegation does not authorize discarding durable Encounter intents or altering receipts. Reauthorization and recovery after the fixed window remain policy and adapter work. Do not enable production settlement until that behavior and full capture/Standing recovery have been agreed and verified.
 
-Local verification on 15 December 2026: 17 unit tests passed with no skips, SpotBugs reported zero findings, and all 12 live proof stages passed against application commit `f23bd0c`. The proposed OpenAPI 3.1 document, Python checks, workflow parity and actionlint passed. The retained JSON records exact provider/application JAR hashes; keep it outside Git. Hosted checks have not run for this unpublished experiment.
+Local verification on 15 December 2026: 17 unit tests passed with no skips, SpotBugs reported zero findings, and all 12 live proof stages passed against the previously isolated application candidate. The current public application pin is PR #62 commit `62e10da`. The proposed OpenAPI 3.1 document, Python checks, workflow parity and actionlint passed. The retained JSON records exact provider/application JAR hashes; keep it outside Git.

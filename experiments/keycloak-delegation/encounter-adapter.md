@@ -2,7 +2,7 @@
 
 This local experiment adds an Encounter-side consumer of the proposed issuer API. Its Java classes and SQL live under `services/encounter-service/src/test`. Production configuration, recipient authorization and application migrations are unchanged. Import `DelegatedPorts` and explicitly provide a `DelegatedCredentials` bean only in an experimental launcher.
 
-The branch additively combines the workflow acceptance baseline (`9cb5054`) and issuer proof (`4716078`). It does not update PR #60 or another published branch. The separate issuer acceptance workflow still requires the unpublished application checkout recorded in `integration/application-commit.txt` to be published before hosted execution can succeed.
+The branch additively combines the workflow acceptance baseline (`9cb5054`) and issuer proof (`4716078`). It does not update PR #60 or another published branch. The issuer acceptance workflow pins the public PR #62 application commit recorded in `integration/application-commit.txt`.
 
 ## Credential lifecycle
 
