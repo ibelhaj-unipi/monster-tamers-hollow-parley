@@ -36,7 +36,7 @@ jobs:
       - name: Verify provider and workflow parity
         run: |
           cmp .github/workflows/keycloak-delegation.yml docs/workflows/keycloak-delegation.yml
-          sh services/player-service/mvnw -B -f experiments/keycloak-delegation/pom.xml clean package spotbugs:check
+          mvn -B -f experiments/keycloak-delegation/pom.xml clean package spotbugs:check
       - name: Validate proposed issuance contract and runner syntax
         run: |
           python3 -m pip install PyYAML==6.0.3 openapi-spec-validator==0.7.2 ruff==0.11.13
@@ -71,10 +71,10 @@ jobs:
           java-version: '21'
       - name: Package exact application and provider artifacts
         run: |
-          (cd module && sh services/player-service/mvnw -B -f experiments/keycloak-delegation/pom.xml -DskipTests package)
-          (cd application/gateway && sh ../mvnw -B -DskipTests package)
+          (cd module && mvn -B -f experiments/keycloak-delegation/pom.xml -DskipTests package)
+          (cd application/gateway && mvn -B -DskipTests package)
           for service in player collection encounter; do
-            (cd "application/services/$service-service" && sh ./mvnw -B -DskipTests package)
+            (cd "application/services/$service-service" && mvn -B -DskipTests package)
           done
       - name: Fetch the pinned disposable Keycloak distribution
         env:

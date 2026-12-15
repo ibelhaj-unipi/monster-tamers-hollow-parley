@@ -122,7 +122,7 @@ jobs:
           java-version: '21'
       - name: Run Collection Maven tests and SpotBugs
         working-directory: services/collection-service
-        run: sh ./mvnw -B clean verify spotbugs:check
+        run: mvn -B clean verify spotbugs:check
 
   encounter-workflow:
     name: Encounter engine and worker HTTPS acceptance
@@ -138,13 +138,13 @@ jobs:
           java-version: '21'
       - name: Package real Player and Collection providers
         run: |
-          (cd services/player-service && sh ./mvnw -B -DskipTests package)
-          (cd services/collection-service && sh ./mvnw -B -DskipTests package)
+          (cd services/player-service && mvn -B -DskipTests package)
+          (cd services/collection-service && mvn -B -DskipTests package)
           sha256sum services/player-service/target/player-service-0.0.1-SNAPSHOT.jar services/collection-service/target/collection-service-0.0.1-SNAPSHOT.jar
       - name: Verify the engine and worker with real HTTPS providers
         working-directory: services/encounter-service
         run: >-
-          sh ./mvnw -B -Dtest=EncounterWorkflowLiveTests
+          mvn -B -Dtest=EncounterWorkflowLiveTests
           -Dencounter.workflow.live=true
           -Dsurefire.reportNameSuffix=workflow-live test
       - name: Upload workflow acceptance reports
@@ -176,16 +176,16 @@ jobs:
 
       - name: Run Encounter Service Maven tests
         working-directory: services/encounter-service
-        run: ./mvnw -B clean test
+        run: mvn -B clean test
 
       - name: Run Encounter Service SpotBugs
         working-directory: services/encounter-service
-        run: ./mvnw -B spotbugs:check
+        run: mvn -B spotbugs:check
 
       - name: Analyze experimental delegation adapters
         working-directory: services/encounter-service
         run: >-
-          ./mvnw -B -Dspotbugs.includeTests=true
+          mvn -B -Dspotbugs.includeTests=true
           -Dspotbugs.includeFilterFile=src/test/resources/delegation/spotbugs-include.xml
           -Dspotbugs.outputXmlFilename=delegation-spotbugs.xml spotbugs:check
 
@@ -264,12 +264,12 @@ jobs:
       - name: Run Player Service Maven tests
         id: maven-tests
         working-directory: services/player-service
-        run: ./mvnw -B clean test
+        run: mvn -B clean test
 
       - name: Run SpotBugs
         id: spotbugs
         working-directory: services/player-service
-        run: ./mvnw -B spotbugs:check
+        run: mvn -B spotbugs:check
 
       - name: Run Player Service component tests
         id: component-tests
@@ -309,7 +309,7 @@ jobs:
         id: https-tests
         working-directory: services/player-service
         run: >-
-          ./mvnw -B -Dtest=PlayerLiveComponentTests,PlayerRewardLiveTests,PlayerOnboardingLiveTests
+          mvn -B -Dtest=PlayerLiveComponentTests,PlayerRewardLiveTests,PlayerOnboardingLiveTests
           -Dplayer.live=true -Dplayer.reward.live=true -Dplayer.onboarding.live=true
           -Dplayer.newman="$RUNNER_TEMP/player-newman/node_modules/.bin/newman"
           -Dsurefire.reportNameSuffix=live test
