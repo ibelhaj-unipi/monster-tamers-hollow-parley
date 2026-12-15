@@ -71,4 +71,33 @@ describe('Collection API', () => {
       rulesVersion: 'rules-2',
     })
   })
+
+  it('adapts Collection payloads forwarded by the live Gateway', async () => {
+    const speciesId = '7d4f6a2e-1c3b-4f5a-9e8d-2b6c0a1f3e47'
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      String(input).includes('/collection/me')
+        ? jsonResponse({ items: [{ species: { speciesId }, bond: 1 }] })
+        : jsonResponse({
+            teamVersion: 1, members: [{ speciesId }], valid: true,
+            validationCodes: [], rulesVersion: 'v1.0',
+          }),
+    )
+    const api = createCollectionApi(createApiClient({
+      gatewayOrigin: GATEWAY,
+      tokens: { getAccessToken: async () => 'access-token' },
+      fetchImpl,
+    }), 'collection')
+    await expect(api.listSelfCollection()).resolves.toEqual([{ speciesId, bond: 1 }])
+    const team = await api.replaceSelfTeam({
+      expectedTeamVersion: null, orderedSpeciesIds: [speciesId], rulesVersion: 'v1.0',
+    })
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]![1]?.body))).toEqual({
+      expectedTeamVersion: 0, speciesIds: [speciesId],
+    })
+    expect(team).toEqual({
+      teamVersion: '1', orderedSpeciesIds: [speciesId], valid: true,
+      validationCodes: [], rulesVersion: 'v1.0',
+    })
+  })
+
 })

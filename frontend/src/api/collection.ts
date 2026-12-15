@@ -3,6 +3,27 @@ import type { CollectionEntry, Species, Team, TeamUpdate } from './types'
 
 const PAGE_SIZE = 100
 
+interface CollectionMonster {
+  species: Pick<Species, 'speciesId'>
+  bond: number
+}
+
+interface CollectionTeam extends Omit<Team, 'teamVersion' | 'orderedSpeciesIds'> {
+  teamVersion: number
+  members: { speciesId: string }[]
+}
+
+function teamFromCollection(team: Team | CollectionTeam): Team {
+  if ('orderedSpeciesIds' in team) return team
+  return {
+    teamVersion: String(team.teamVersion),
+    orderedSpeciesIds: team.members.map((member) => member.speciesId),
+    rulesVersion: team.rulesVersion,
+    valid: team.valid,
+    validationCodes: team.validationCodes,
+  }
+}
+
 interface Page<T> {
   items: T[]
   nextCursor: string | null
@@ -35,27 +56,33 @@ async function readAllPages<T>(
 }
 
 /** Collection operations from the Gateway contract (owner: Collection Service). */
-export function createCollectionApi(client: ApiClient) {
+export function createCollectionApi(client: ApiClient, teamFormat: 'gateway' | 'collection' = 'gateway') {
   return {
     listSpecies(signal?: AbortSignal): Promise<Species[]> {
       return readAllPages<Species>(client, '/api/v1/species', signal)
     },
 
-    listSelfCollection(signal?: AbortSignal): Promise<CollectionEntry[]> {
-      return readAllPages<CollectionEntry>(client, '/api/v1/collection/me', signal)
+    async listSelfCollection(signal?: AbortSignal): Promise<Pick<CollectionEntry, 'speciesId' | 'bond'>[]> {
+      const entries = await readAllPages<CollectionEntry | CollectionMonster>(client, '/api/v1/collection/me', signal)
+      return entries.map((entry) => 'species' in entry
+        ? { speciesId: entry.species.speciesId, bond: entry.bond }
+        : entry)
     },
 
     async getSelfTeam(signal?: AbortSignal): Promise<Team> {
-      const response = await client.request<Team>('/api/v1/teams/me', { signal })
-      return response.data
+      const response = await client.request<Team | CollectionTeam>('/api/v1/teams/me', { signal })
+      return teamFromCollection(response.data)
     },
 
     async replaceSelfTeam(update: TeamUpdate): Promise<Team> {
-      const response = await client.request<Team>('/api/v1/teams/me', {
+      const response = await client.request<Team | CollectionTeam>('/api/v1/teams/me', {
         method: 'PUT',
-        body: update,
+        body: teamFormat === 'gateway' ? update : {
+          expectedTeamVersion: Number(update.expectedTeamVersion ?? 0),
+          speciesIds: update.orderedSpeciesIds,
+        },
       })
-      return response.data
+      return teamFromCollection(response.data)
     },
   }
 }

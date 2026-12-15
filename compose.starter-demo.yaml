@@ -1,0 +1,12 @@
+# Opt-in local demo. Load after compose.starter.yaml.
+services:
+  collection-service:
+    environment:
+      COLLECTION_STARTER_ENABLED: "true"
+      COLLECTION_OIDC_INTERNAL_AUDIENCE: collection-service-internal
+      COLLECTION_STARTER_CALLER_AZP: player-service
+      COLLECTION_STARTER_CALLER_SUB: ${DEMO_PLAYER_CALLER_SUB:?Set the local Player service-account subject}
+      COLLECTION_PLAYER_TOKEN_URI: https://gateway:8443/auth/realms/hollow-parley/protocol/openid-connect/token
+      COLLECTION_PLAYER_CLIENT_ID: collection-service
+      COLLECTION_PLAYER_CLIENT_SECRET: ${DEMO_COLLECTION_CLIENT_SECRET:?Set the local Collection service-account secret}
+      COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256: ${COLLECTION_JWKS_TLS_CERTIFICATE_SHA256:?Set the Gateway leaf pin}

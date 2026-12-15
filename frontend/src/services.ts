@@ -26,7 +26,7 @@ export function createServices(config: AppConfig, auth?: AuthService): Services 
     config,
     auth: authService,
     player: createPlayerApi(client),
-    collection: createCollectionApi(client),
+    collection: createCollectionApi(client, config.useMocks ? 'gateway' : 'collection'),
   }
 }
 
