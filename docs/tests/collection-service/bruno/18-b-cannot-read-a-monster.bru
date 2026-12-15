@@ -1,0 +1,23 @@
+meta {
+  name: B cannot read A monster
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{public_url}}/api/v1/collection/{{monster_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_b_token}}
+}
+
+tests {
+  test('B cannot read A monster', function () {
+    expect(res.getStatus()).to.equal(404);
+    const b = res.getBody();
+    expect(b.code === 'RESOURCE_NOT_FOUND' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

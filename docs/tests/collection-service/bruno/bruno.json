@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Collection Service",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

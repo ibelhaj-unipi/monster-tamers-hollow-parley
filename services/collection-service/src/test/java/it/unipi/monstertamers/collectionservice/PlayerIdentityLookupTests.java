@@ -76,7 +76,7 @@ class PlayerIdentityLookupTests {
 	}
 
 	@ParameterizedTest
-	@CsvSource({"/api/v1/collection", "/api/v1/team"})
+	@CsvSource({"/api/v1/collection", "/api/v1/teams"})
 	void unprovisionedIdentityOnlyTriggersAStateRead(String path) throws Exception {
 		stateRead().andRespond(withStatus(HttpStatus.NOT_FOUND));
 

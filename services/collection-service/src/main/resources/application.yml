@@ -1,4 +1,23 @@
 spring:
+  web:
+    error:
+      include-exception: false
+      include-message: never
+      include-stacktrace: never
+      include-binding-errors: never
+      include-path: never
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      fail-on-reading-dup-tree-key: true
+      fail-on-trailing-tokens: true
+  servlet:
+    multipart:
+      enabled: false
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
   application:
     name: collection-service
   datasource:
@@ -27,6 +46,14 @@ collection:
     internal-audience: ${COLLECTION_OIDC_INTERNAL_AUDIENCE:}
     starter-caller-azp: ${COLLECTION_STARTER_CALLER_AZP:}
     starter-caller-sub: ${COLLECTION_STARTER_CALLER_SUB:}
+    team-snapshot-caller-azp: ${COLLECTION_TEAM_SNAPSHOT_CALLER_AZP:}
+    team-snapshot-caller-sub: ${COLLECTION_TEAM_SNAPSHOT_CALLER_SUB:}
+    receipt-caller-azp: ${COLLECTION_RECEIPT_CALLER_AZP:}
+    receipt-caller-sub: ${COLLECTION_RECEIPT_CALLER_SUB:}
+  encounter:
+    content-version: ${COLLECTION_CONTENT_VERSION:v1.0}
+    rules-version: ${COLLECTION_RULES_VERSION:v1.0}
+    policy-digest: ${COLLECTION_POLICY_DIGEST:4d70d8e1170ff9ea387e28a5bbaff52a437f39ff863455e2f641da72f22e6515}
   player:
     profile-uri: ${COLLECTION_PLAYER_PROFILE_URI:https://player-service:8443/api/v1/players/me/state}
     onboarding-uri: ${COLLECTION_PLAYER_ONBOARDING_URI:https://player-service:8443/internal/v1/players}
@@ -38,10 +65,30 @@ collection:
       identity-certificate-sha256: ${COLLECTION_IDENTITY_TLS_CERTIFICATE_SHA256:}
   catalogue:
     max-limit: ${COLLECTION_CATALOGUE_MAX_LIMIT:100}
+  team:
+    max-teams: ${COLLECTION_TEAM_MAX_TEAMS:5}
+    max-members: ${COLLECTION_TEAM_MAX_MEMBERS:3}
+    max-name-length: ${COLLECTION_TEAM_MAX_NAME_LENGTH:80}
+    name-pattern: "^[\\p{L}\\p{N}][\\p{L}\\p{N} _'-]*$"
 
 server:
   port: 8443
+  tomcat:
+    max-http-form-post-size: 16KB
+    max-swallow-size: 16KB
   ssl:
     enabled: true
+    enabled-protocols: TLSv1.3,TLSv1.2
+---
+spring.config.activate.on-profile: "!pkcs12"
+server:
+  ssl:
     certificate: ${COLLECTION_TLS_CERTIFICATE:/run/secrets/collection-tls-cert}
     certificate-private-key: ${COLLECTION_TLS_PRIVATE_KEY:/run/secrets/collection-tls-key}
+---
+spring.config.activate.on-profile: pkcs12
+server:
+  ssl:
+    key-store: ${COLLECTION_TLS_KEYSTORE:file:/run/secrets/collection.p12}
+    key-store-type: PKCS12
+    key-store-password: ${COLLECTION_TLS_KEYSTORE_PASSWORD}

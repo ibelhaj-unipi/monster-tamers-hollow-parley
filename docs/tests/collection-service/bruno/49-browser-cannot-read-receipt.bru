@@ -1,0 +1,23 @@
+meta {
+  name: Browser cannot read receipt
+  type: http
+  seq: 49
+}
+
+get {
+  url: {{direct_url}}/internal/v1/encounter-captures/{{encounter_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('Browser cannot read receipt', function () {
+    expect(res.getStatus()).to.equal(403);
+    const b = res.getBody();
+    expect(b.code === 'FORBIDDEN' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

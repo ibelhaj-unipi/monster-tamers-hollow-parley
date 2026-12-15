@@ -141,4 +141,12 @@ describe('createApiClient', () => {
     const err = (await clientWith(fetchImpl).request('/api/v1/players/me/state').catch((e: unknown) => e)) as ApiError
     expect(err.isUnauthenticated).toBe(true)
   })
+  it('accepts empty DELETE 204 while rejecting empty success bodies elsewhere', async () => {
+    const client = clientWith(async () => new Response(null, { status: 204 }))
+    await expect(client.request('/api/v1/teams/team-id', { method: 'DELETE' })).resolves.toMatchObject({ status: 204, data: undefined })
+    await expect(client.request('/api/v1/species')).rejects.toMatchObject({ code: 'BAD_RESPONSE' })
+    await expect(clientWith(async () => new Response(null, { status: 200 }))
+      .request('/api/v1/teams/team-id', { method: 'DELETE' })).rejects.toMatchObject({ code: 'BAD_RESPONSE' })
+  })
+
 })

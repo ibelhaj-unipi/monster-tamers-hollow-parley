@@ -192,6 +192,53 @@ paths:
         '403': {$ref: '#/components/responses/OnboardingError'}
         '404': {$ref: '#/components/responses/OnboardingError'}
         '503': {$ref: '#/components/responses/OnboardingError'}
+  /internal/v1/player-snapshots:
+    post:
+      operationId: freezePlayerEncounterSnapshot
+      summary: Freeze committed Player state for Encounter admission
+      description: Requires player:snapshot:write and a signed player_id matching the body.
+      security:
+      - internalServiceJwt: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [encounterId, playerId, tier, rulesVersion]
+              properties:
+                encounterId: {type: string, format: uuid}
+                playerId: {type: string, format: uuid}
+                tier: {type: integer, minimum: 1, maximum: 3}
+                rulesVersion: {type: string}
+      responses:
+        '200':
+          description: The original snapshot on exact replay.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlayerEncounterSnapshot'}
+        '201':
+          description: A new immutable snapshot.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlayerEncounterSnapshot'}
+        '400':
+          $ref: '#/components/responses/OnboardingError'
+        '401':
+          $ref: '#/components/responses/OnboardingError'
+        '403':
+          $ref: '#/components/responses/OnboardingError'
+        '409':
+          $ref: '#/components/responses/OnboardingError'
+        '422':
+          $ref: '#/components/responses/OnboardingError'
+        '503':
+          $ref: '#/components/responses/OnboardingError'
   /internal/v1/encounter-standing/{encounterId}:
     put:
       parameters:
@@ -345,6 +392,22 @@ components:
         with exp after iat and a 30-second tolerance for expiration, future issuance and
         optional nbf. HTTPS is required.
   schemas:
+    PlayerEncounterSnapshot:
+      type: object
+      required: [snapshotId, encounterId, playerId, tier, charter, charterVersion,
+        standing, rank, progressionVersion, playerAppliedResultSeq, rulesVersion]
+      properties:
+        snapshotId: {type: string, format: uuid}
+        encounterId: {type: string, format: uuid}
+        playerId: {type: string, format: uuid}
+        tier: {type: integer, minimum: 1, maximum: 3}
+        charter: {type: string, enum: [DROVER, WAYFINDER, MEDIATOR]}
+        charterVersion: {type: string, const: '1'}
+        standing: {type: string, pattern: '^(0|[1-9][0-9]*)$'}
+        rank: {type: integer, minimum: 1, maximum: 3}
+        progressionVersion: {type: string, format: uuid}
+        playerAppliedResultSeq: {type: string, pattern: '^(0|[1-9][0-9]*)$'}
+        rulesVersion: {type: string}
     PlayerProfileResponse:
       type: object
       required:

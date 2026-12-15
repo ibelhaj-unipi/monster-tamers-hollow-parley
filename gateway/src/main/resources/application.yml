@@ -33,9 +33,7 @@ spring:
             - id: player-team
               uri: ${COLLECTION_SERVICE_URI:https://collection-service:8443}
               predicates:
-                - Path=/api/v1/teams/me
-              filters:
-                - SetPath=/api/v1/team
+                - Path=/api/v1/teams,/api/v1/teams/*
             - id: keycloak
               uri: ${KEYCLOAK_SERVICE_URI:http://keycloak:8080}
               predicates:

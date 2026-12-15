@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [player-service, collection-service, gate-fixture]
+        target: [player-service, collection-service, encounter-service, gate-fixture]
     env:
       IMAGE_REF: monster-tamers/${{ matrix.target }}:${{ github.sha }}
     steps:
@@ -141,6 +141,70 @@ jobs:
         run: ../mvnw -B clean verify
       - name: Run Gateway and Keycloak Compose component tests
         run: python3 -m unittest discover -s tests/component/player-service -p 'test_backend_compose_configuration.py' -v
+  encounter-service:
+    name: Encounter Service checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run Encounter Service Maven tests
+        working-directory: services/encounter-service
+        run: ./mvnw -B clean test
+
+      - name: Run Encounter Service SpotBugs
+        working-directory: services/encounter-service
+        run: ./mvnw -B spotbugs:check
+
+      - name: Run Encounter Service component tests
+        run: python3 -m unittest discover -s tests/component/encounter-service -v
+
+      - name: Validate Encounter public OpenAPI contract
+        run: |
+          python3 -m venv "$RUNNER_TEMP/encounter-contracts"
+          "$RUNNER_TEMP/encounter-contracts/bin/pip" install openapi-spec-validator==0.9.0
+          "$RUNNER_TEMP/encounter-contracts/bin/python" - <<'PY'
+          import yaml
+          from openapi_spec_validator import validate
+          with open("docs/api/encounter-service.openapi.yaml", encoding="utf-8") as source:
+              validate(yaml.safe_load(source))
+          print("Validated docs/api/encounter-service.openapi.yaml")
+          PY
+
+      - name: Scan Encounter Service Maven dependencies with Trivy
+        uses: aquasecurity/trivy-action@76071ef0d7ec797419534a183b498b4d6366cf37 # v0.31.0
+        with:
+          version: v0.76.2
+          cache: false
+          scan-type: fs
+          scan-ref: services/encounter-service
+          scanners: vuln
+          format: json
+          output: encounter-trivy-results.json
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
+      - name: Upload Encounter test and analysis reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: encounter-ci-reports
+          path: |
+            services/encounter-service/target/surefire-reports/*.xml
+            services/encounter-service/target/site/spotbugs.html
+            services/encounter-service/target/spotbugsXml.xml
+            encounter-trivy-results.json
+          if-no-files-found: warn
+          retention-days: 7
 
   backend-compose:
     name: Player, Collection, Gateway and Keycloak Compose smoke

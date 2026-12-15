@@ -137,40 +137,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * View the species I own and their Bonds
-         * @description One entry per owned species, ordered by ascending `speciesId`. Shows
-         *     committed ownership only; captures still pending settlement are not
-         *     included.
-         */
-        get: operations["listSelfCollection"];
+        /** List the authenticated player's owned monsters */
+        get: operations["getMyCollection"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/teams/me": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** View my saved team and whether it is valid */
-        get: operations["getSelfTeam"];
-        /**
-         * Save my ordered team (first member is Lead)
-         * @description Send `expectedTeamVersion: null` for the first save, otherwise the
-         *     current `teamVersion`. Repeating an identical change returns the same
-         *     result. A stale version with different content returns
-         *     `409 VERSION_CONFLICT`. Collection decides `valid` and
-         *     `validationCodes`; the client must not treat its own checks as
-         *     authoritative. An empty list is accepted as an invalid draft.
-         */
-        put: operations["replaceSelfTeam"];
         post?: never;
         delete?: never;
         options?: never;
@@ -277,6 +246,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the authenticated player's saved teams */
+        get: operations["listMyTeams"];
+        put?: never;
+        /** Create a named team with ordered owned monster IDs */
+        post: operations["createMyTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{teamId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        /** Read one of the caller's saved teams */
+        get: operations["getMyTeam"];
+        /** Update the name, ordered monster IDs, or both */
+        put: operations["updateMyTeam"];
+        post?: never;
+        /** Delete one of the caller's saved teams */
+        delete: operations["deleteMyTeam"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -370,22 +378,6 @@ export interface components {
             /** @enum {string} */
             status: "PENDING" | "READY";
         };
-        Species: {
-            speciesId: components["schemas"]["Uuid"];
-            speciesVersion: components["schemas"]["Version"];
-            name: string;
-            /**
-             * Format: uri-reference
-             * @description Must be a Gateway-relative path (for example `/media/species/...`)
-             *     or an asset bundled with the frontend, so the browser never
-             *     contacts an internal service directly (TR-05).
-             */
-            imageUrl: string;
-            baseAttributes: components["schemas"]["Attributes"];
-            habitat: components["schemas"]["Habitat"];
-            trait: components["schemas"]["Trait"];
-            rarity: components["schemas"]["Rarity"];
-        };
         SpeciesPage: {
             items: components["schemas"]["Species"][];
             nextCursor: string | null;
@@ -395,26 +387,6 @@ export interface components {
             speciesVersion: components["schemas"]["Version"];
             bond: components["schemas"]["Bond"];
             entryVersion: components["schemas"]["Version"];
-        };
-        CollectionPage: {
-            items: components["schemas"]["CollectionEntry"][];
-            nextCursor: string | null;
-        };
-        Team: {
-            teamVersion: components["schemas"]["Version"];
-            /** @description The first entry is Lead. Zero entries is a saved but invalid draft. */
-            orderedSpeciesIds: components["schemas"]["Uuid"][];
-            /** @description Decided by Collection. An encounter needs a valid team of one to three owned species. */
-            valid: boolean;
-            /** @description Reasons the team is invalid; empty when valid. Code values are defined by Collection (DRAFT-49). */
-            validationCodes: string[];
-            rulesVersion: components["schemas"]["Version"];
-        };
-        TeamUpdate: {
-            /** @description `null` for the first save, otherwise the current `teamVersion`. */
-            expectedTeamVersion: components["schemas"]["Version"] | null;
-            orderedSpeciesIds: components["schemas"]["Uuid"][];
-            rulesVersion: components["schemas"]["Version"];
         };
         Sighting: {
             sightingId: components["schemas"]["Uuid"];
@@ -426,6 +398,7 @@ export interface components {
         EncounterStart: {
             sightingId: components["schemas"]["Uuid"];
             expectedSightingVersion: components["schemas"]["Version"];
+            teamId: components["schemas"]["Uuid"];
             expectedTeamVersion: components["schemas"]["Version"];
             rulesVersion: components["schemas"]["Version"];
         };
@@ -516,8 +489,125 @@ export interface components {
             recordedAt: components["schemas"]["Timestamp"];
             effectsStatus: components["schemas"]["EffectsStatus"];
         };
+        Team: {
+            /** Format: uuid */
+            teamId: string;
+            name: components["schemas"]["TeamName"];
+            monsterIds: components["schemas"]["TeamMonsterIds"];
+            teamVersion: number;
+            valid: boolean;
+            validationCodes: string[];
+            rulesVersion: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description A display name unique per player, ignoring case. The default maximum length is 80. */
+        TeamName: string;
+        /** @description Ordered caller-owned monster IDs. The default maximum size is three. */
+        TeamMonsterIds: string[];
+        ApiError: {
+            code: string;
+            message: string;
+            retryable: boolean;
+            correlationId: string;
+        };
+        TeamUpdate: {
+            name: components["schemas"]["TeamName"];
+            monsterIds: components["schemas"]["TeamMonsterIds"];
+        };
+        Species: {
+            /** Format: uuid */
+            speciesId: string;
+            speciesVersion: string;
+            name: string;
+            /** Format: uri-reference */
+            imageUrl: string;
+            baseAttributes: {
+                force: number;
+                cunning: number;
+                empathy: number;
+            };
+            /** @enum {string} */
+            habitat: "MARSH" | "CANOPY" | "CAVERN" | "DUNES" | "CLIFF";
+            trait: {
+                /** @enum {string} */
+                kind: "STEADFAST" | "MIRROR" | "SWAY" | "PACK" | "KEYSTONE";
+                /** @enum {string|null} */
+                axis: "FORCE" | "CUNNING" | "EMPATHY" | null;
+            };
+            /** @enum {string} */
+            rarity: "COMMON" | "UNCOMMON" | "RARE";
+        };
+        OwnedMonster: {
+            /** Format: uuid */
+            monsterId: string;
+            nickname: string | null;
+            readonly bond: number;
+            /** Format: date-time */
+            readonly obtainedAt: string;
+            species: components["schemas"]["Species"];
+        };
+        CollectionPage: {
+            items: components["schemas"]["OwnedMonster"][];
+        };
     };
     responses: {
+        /** @description Request exceeds the 16 KiB limit. */
+        BodyTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description Missing or invalid bearer token. */
+        Unauthenticated: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description Player profile/onboarding dependency is unavailable; retryable is true. */
+        DependencyUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description Caller lacks the required identity, audience, transport or permission. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description The name is already in use, the team limit was reached, or the team changed during the write. */
+        TeamConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description Invalid request body, identifier or query parameter. */
+        InvalidRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
         /** @description `INVALID_REQUEST`: malformed body, unknown fields, missing `Idempotency-Key` or invalid query values. */
         BadRequest: {
             headers: {
@@ -818,90 +908,26 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
-    listSelfCollection: {
+    getMyCollection: {
         parameters: {
-            query: {
-                /** @description Page size. The upper bound is deployment configuration; 100 is the proposed default. */
-                limit: components["parameters"]["Limit"];
-                /** @description Opaque value from a previous page's `nextCursor`. */
-                cursor?: components["parameters"]["Cursor"];
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description One page of owned entries. */
+            /** @description The caller's collection with species details embedded. */
             200: {
                 headers: {
-                    "X-Correlation-Id": components["headers"]["CorrelationId"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["CollectionPage"];
                 };
             };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["RateLimited"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
-    getSelfTeam: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The saved team, including server-side validity. */
-            200: {
-                headers: {
-                    "X-Correlation-Id": components["headers"]["CorrelationId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Team"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            404: components["responses"]["NotFound"];
-            429: components["responses"]["RateLimited"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
-    replaceSelfTeam: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TeamUpdate"];
-            };
-        };
-        responses: {
-            /** @description Team saved (or identical replay). */
-            200: {
-                headers: {
-                    "X-Correlation-Id": components["headers"]["CorrelationId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Team"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            409: components["responses"]["Conflict"];
-            422: components["responses"]["RuleRejected"];
-            429: components["responses"]["RateLimited"];
-            503: components["responses"]["Unavailable"];
+            401: components["responses"]["Unauthenticated"];
+            503: components["responses"]["DependencyUnavailable"];
         };
     };
     getSelfSighting: {
@@ -1100,6 +1126,152 @@ export interface operations {
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             503: components["responses"]["Unavailable"];
+        };
+    };
+    listMyTeams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's teams in creation order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Team"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            503: components["responses"]["DependencyUnavailable"];
+        };
+    };
+    createMyTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: components["schemas"]["TeamName"];
+                    monsterIds: components["schemas"]["TeamMonsterIds"];
+                };
+            };
+        };
+        responses: {
+            /** @description Created team. */
+            201: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TeamConflict"];
+            413: components["responses"]["BodyTooLarge"];
+            503: components["responses"]["DependencyUnavailable"];
+        };
+    };
+    getMyTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller-owned team. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DependencyUnavailable"];
+        };
+    };
+    updateMyTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: components["schemas"]["TeamName"];
+                    monsterIds?: components["schemas"]["TeamMonsterIds"];
+                };
+            };
+        };
+        responses: {
+            /** @description Updated team. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TeamConflict"];
+            413: components["responses"]["BodyTooLarge"];
+            503: components["responses"]["DependencyUnavailable"];
+        };
+    };
+    deleteMyTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Team deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TeamConflict"];
+            503: components["responses"]["DependencyUnavailable"];
         };
     };
 }

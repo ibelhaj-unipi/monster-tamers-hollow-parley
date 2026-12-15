@@ -1,0 +1,23 @@
+meta {
+  name: Next catalogue page
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{public_url}}/api/v1/species?limit=2&cursor={{cursor}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('Next catalogue page', function () {
+    expect(res.getStatus()).to.equal(200);
+    const b = res.getBody();
+    expect(b.items.length === 2 && b.items[0].name === 'Glimmoth').to.equal(true);
+  });
+}

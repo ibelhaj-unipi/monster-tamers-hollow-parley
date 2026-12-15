@@ -1,0 +1,34 @@
+meta {
+  name: Grant starters
+  type: http
+  seq: 11
+}
+
+put {
+  url: {{direct_url}}/internal/v1/players/{{player_id}}/starter-grant
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{starter_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "grantId": "{{grant_id}}",
+    "rulesVersion": "v1.0",
+    "starterPolicyDigest": "{{starter_policy_digest}}"
+  }
+}
+
+tests {
+  test('Grant starters', function () {
+    expect(res.getStatus()).to.equal(201);
+    const env = key => bru.getEnvVar(key);
+    const b = res.getBody();
+    expect(b.playerId === env('player_id') && b.grantId === env('grant_id') && b.starters.length === 3 && b.starters.every(x => x.initialBond === 1)).to.equal(true);
+    bru.setVar('starter_receipt', JSON.stringify(b));
+  });
+}

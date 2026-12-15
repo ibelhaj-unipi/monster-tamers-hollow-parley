@@ -44,6 +44,8 @@ public class SecurityConfiguration {
                         new AuthorizationDecision(onboarding.allowed(auth.get(),context.getRequest(),true)))
                     .requestMatchers("/internal/v1/encounter-standing/*").access((auth,context) ->
                         new AuthorizationDecision(rewards.internal(auth.get(),context.getRequest())))
+                    .requestMatchers("/internal/v1/player-snapshots").access((auth,context) ->
+                        new AuthorizationDecision(rewards.snapshot(auth.get(),context.getRequest())))
                     .requestMatchers("/internal/**").denyAll()
                     .anyRequest().access((auth,context) -> new AuthorizationDecision(rewards.publicApi(auth.get()))))
                 .oauth2ResourceServer(resourceServer -> resourceServer

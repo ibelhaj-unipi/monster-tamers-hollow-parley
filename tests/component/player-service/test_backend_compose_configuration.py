@@ -49,7 +49,10 @@ class BackendComposeConfigurationTests(unittest.TestCase):
         keycloak = self.services["keycloak"]
         gateway_environment = gateway["environment"]
 
-        self.assertEqual({"backend"}, set(gateway["networks"]))
+        self.assertEqual({"backend", "gateway-edge"}, set(gateway["networks"]))
+        self.assertFalse(self.config["networks"]["gateway-edge"].get("internal", False))
+        self.assertEqual({"gateway"}, {name for name, service in self.services.items()
+                                     if "gateway-edge" in service["networks"]})
         self.assertEqual({"backend"}, set(keycloak["networks"]))
         self.assertEqual("service_healthy", gateway["depends_on"]["keycloak"]["condition"])
         self.assertEqual("https://localhost:8444/auth/realms/hollow-parley", gateway_environment["GATEWAY_OIDC_ISSUER"])
@@ -128,6 +131,7 @@ class BackendComposeConfigurationTests(unittest.TestCase):
             )
 
     def test_databases_and_migrators_have_disjoint_internal_networks_and_volumes(self):
+        self.assertTrue(self.config["networks"]["backend"]["internal"])
         for name in ("player", "collection"):
             with self.subTest(service=name):
                 network = f"{name}-data"
