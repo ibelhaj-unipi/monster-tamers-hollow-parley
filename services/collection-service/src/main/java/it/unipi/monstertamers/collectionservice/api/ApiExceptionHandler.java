@@ -1,5 +1,10 @@
 package it.unipi.monstertamers.collectionservice.api;
 
+import java.beans.PropertyEditorSupport;
+import java.util.UUID;
+import org.springframework.web.bind.WebDataBinder;
+import org.springframework.web.bind.annotation.InitBinder;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
@@ -11,6 +16,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -21,18 +27,29 @@ public class ApiExceptionHandler {
 
 	public ApiExceptionHandler(ApiErrorWriter errors) { this.errors = errors; }
 
+	@InitBinder
+	void requireCanonicalIds(WebDataBinder binder) {
+		binder.registerCustomEditor(UUID.class, new PropertyEditorSupport() {
+			@Override
+			public void setAsText(String text) { setValue(InputPolicy.uuid(text)); }
+		});
+	}
+
 	@ExceptionHandler(ResponseStatusException.class)
 	ResponseEntity<ApiError> responseStatus(ResponseStatusException exception, HttpServletRequest request) {
 		HttpStatus status = HttpStatus.valueOf(exception.getStatusCode().value());
-		String reason = exception.getReason();
-		String code = "SPECIES_NOT_OWNED".equals(reason) ? "SPECIES_NOT_OWNED"
-				: "STALE_TEAM_VERSION".equals(reason) ? "VERSION_CONFLICT"
-				: status == HttpStatus.UNAUTHORIZED ? "UNAUTHENTICATED"
+		String code = status == HttpStatus.UNAUTHORIZED ? "UNAUTHENTICATED"
 				: status == HttpStatus.FORBIDDEN ? "FORBIDDEN"
 				: status == HttpStatus.NOT_FOUND ? "RESOURCE_NOT_FOUND"
-				: status == HttpStatus.CONFLICT ? "VERSION_CONFLICT"
+				: status == HttpStatus.CONFLICT ? "KEY_CONFLICT"
 				: status == HttpStatus.SERVICE_UNAVAILABLE ? "DEPENDENCY_UNAVAILABLE" : "INVALID_REQUEST";
 		return response(request, status, code);
+	}
+
+	@ExceptionHandler(OptimisticLockingFailureException.class)
+	ResponseEntity<ApiError> optimisticConflict(OptimisticLockingFailureException exception,
+			HttpServletRequest request) {
+		return response(request, HttpStatus.CONFLICT, "KEY_CONFLICT");
 	}
 
 	@ExceptionHandler({MethodArgumentNotValidException.class, HandlerMethodValidationException.class,

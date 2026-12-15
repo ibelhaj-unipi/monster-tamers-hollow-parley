@@ -1,0 +1,23 @@
+meta {
+  name: Rejected patches left state intact
+  type: http
+  seq: 22
+}
+
+get {
+  url: {{public_url}}/api/v1/collection/{{monster_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('Rejected patches left state intact', function () {
+    expect(res.getStatus()).to.equal(200);
+    const b = res.getBody();
+    expect(b.nickname === 'Fern' && b.bond === 1).to.equal(true);
+  });
+}

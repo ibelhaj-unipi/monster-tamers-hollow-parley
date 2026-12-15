@@ -1,0 +1,23 @@
+meta {
+  name: Malformed species ID
+  type: http
+  seq: 56
+}
+
+get {
+  url: {{public_url}}/api/v1/species/not-a-uuid
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_a_token}}
+}
+
+tests {
+  test('Malformed species ID', function () {
+    expect(res.getStatus()).to.equal(400);
+    const b = res.getBody();
+    expect(b.code === 'INVALID_REQUEST' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

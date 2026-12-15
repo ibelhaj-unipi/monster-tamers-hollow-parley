@@ -18,13 +18,13 @@ public class Team {
 	@Id
 	private UUID id;
 
-	@Column(name = "player_id", nullable = false)
+	@Column(name = "player_id", nullable = false, updatable = false)
 	private UUID playerId;
 
 	@Column(nullable = false)
 	private String name;
 
-	@Column(name = "created_at", nullable = false)
+	@Column(name = "created_at", nullable = false, updatable = false)
 	private OffsetDateTime createdAt;
 
 	@Column(name = "updated_at", nullable = false)
@@ -34,7 +34,7 @@ public class Team {
 	@Column(name = "team_version", nullable = false)
 	private long teamVersion;
 
-	@Column(name = "rules_version", nullable = false)
+	@Column(name = "rules_version", nullable = false, updatable = false)
 	private String rulesVersion = "v1.0";
 
 	@Column(nullable = false)
@@ -76,6 +76,15 @@ public class Team {
 		this.updatedAt = updatedAt;
 	}
 
+	public void touch(OffsetDateTime updatedAt) {
+		this.updatedAt = updatedAt;
+	}
+
+	public void markValid() {
+		this.valid = true;
+		this.validationCodes = new String[0];
+	}
+
 	public OffsetDateTime getCreatedAt() {
 		return createdAt;
 	}
@@ -91,11 +100,5 @@ public class Team {
 	public boolean isValid() { return valid; }
 
 	public String[] getValidationCodes() { return validationCodes.clone(); }
-
-	public void saveMembers(java.util.List<OwnedMonster> members, OffsetDateTime updatedAt) {
-		this.updatedAt = updatedAt;
-		this.valid = !members.isEmpty();
-		this.validationCodes = members.isEmpty() ? new String[] { "TEAM_EMPTY" } : new String[0];
-	}
 
 }

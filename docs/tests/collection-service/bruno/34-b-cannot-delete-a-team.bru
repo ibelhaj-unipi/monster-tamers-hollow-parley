@@ -1,0 +1,23 @@
+meta {
+  name: B cannot delete A team
+  type: http
+  seq: 34
+}
+
+delete {
+  url: {{public_url}}/api/v1/teams/{{team_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{player_b_token}}
+}
+
+tests {
+  test('B cannot delete A team', function () {
+    expect(res.getStatus()).to.equal(404);
+    const b = res.getBody();
+    expect(b.code === 'RESOURCE_NOT_FOUND' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

@@ -1,0 +1,23 @@
+meta {
+  name: Health malformed bearer
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{public_url}}/api/v1/health
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer malformed
+}
+
+tests {
+  test('Health malformed bearer', function () {
+    expect(res.getStatus()).to.equal(401);
+    const b = res.getBody();
+    expect(b.code === 'UNAUTHENTICATED' && typeof b.retryable === 'boolean' && !!b.correlationId && !b.trace && !b.exception).to.equal(true);
+  });
+}

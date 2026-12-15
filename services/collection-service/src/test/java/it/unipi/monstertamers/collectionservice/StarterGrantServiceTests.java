@@ -2,9 +2,9 @@ package it.unipi.monstertamers.collectionservice;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -34,7 +34,7 @@ class StarterGrantServiceTests {
 		OnboardingSourceClient source = mock(OnboardingSourceClient.class);
 		StarterGrantWriter writer = mock(StarterGrantWriter.class);
 		StarterGrantReceipt receipt = receipt();
-		when(receipts.findByPlayerId(PLAYER_ID)).thenReturn(Optional.empty(), Optional.of(receipt));
+		when(receipts.findByPlayerId(PLAYER_ID)).thenReturn(Optional.empty()).thenReturn(Optional.of(receipt));
 		when(source.read(PLAYER_ID)).thenReturn(new OnboardingSource(PLAYER_ID, GRANT_ID, "v1.0", DIGEST, true, true));
 		when(writer.create(PLAYER_ID, REQUEST)).thenReturn(receipt);
 		StarterGrantService service = new StarterGrantService(receipts, source, writer);
@@ -83,7 +83,7 @@ class StarterGrantServiceTests {
 		OnboardingSourceClient source = mock(OnboardingSourceClient.class);
 		StarterGrantWriter writer = mock(StarterGrantWriter.class);
 		StarterGrantReceipt committed = receipt();
-		when(receipts.findByPlayerId(PLAYER_ID)).thenReturn(Optional.empty(), Optional.of(committed));
+		when(receipts.findByPlayerId(PLAYER_ID)).thenReturn(Optional.empty()).thenReturn(Optional.of(committed));
 		when(source.read(PLAYER_ID)).thenReturn(new OnboardingSource(PLAYER_ID, GRANT_ID, "v1.0", DIGEST, true, true));
 		when(writer.create(PLAYER_ID, REQUEST)).thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT));
 		StarterGrantService service = new StarterGrantService(receipts, source, writer);

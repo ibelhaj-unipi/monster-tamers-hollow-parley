@@ -104,7 +104,7 @@ class CollectionReceiptHttpsTests {
     void release() { var latch = stalled.get(); if (latch != null) latch.countDown(); SSLContext.setDefault(trusted); }
     @AfterAll
     static void stop() throws Exception {
-        SSLContext.setDefault(previous);
+        if (previous != null) SSLContext.setDefault(previous);
         if (server != null) server.stop(0);
         if (executor != null) executor.shutdownNow();
         if (temporary != null) try (var paths = Files.walk(temporary)) {

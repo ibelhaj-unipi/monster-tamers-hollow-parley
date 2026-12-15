@@ -1,0 +1,25 @@
+meta {
+  name: Current snapshot
+  type: http
+  seq: 36
+}
+
+get {
+  url: {{direct_url}}/internal/players/{{player_id}}/teams/{{team_id}}/snapshot
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{service_token}}
+}
+
+tests {
+  test('Current snapshot', function () {
+    expect(res.getStatus()).to.equal(200);
+    const env = key => bru.getEnvVar(key);
+    const get = key => bru.getVar(key);
+    const b = res.getBody();
+    expect(b.teamId === get('team_id') && b.playerId === env('player_id') && String(b.teamVersion) === get('version') && b.members.length === 2 && b.members[0].monsterId === get('second_id') && b.members[1].monsterId === get('monster_id') && b.members[0].bond === 1).to.equal(true);
+  });
+}

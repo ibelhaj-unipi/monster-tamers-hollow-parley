@@ -1,0 +1,419 @@
+openapi: 3.1.0
+info:
+  title: Encounter Service API
+  version: 0.1.0
+  description: >-
+    Public Encounter routes from Hollow Parley rules v1.0 section 8.3. Identity is derived only from the validated
+    bearer JWT (issuer plus subject) and mapped to a Player id through Player's `GET /api/v1/players/me/state`; the
+    caller never supplies a player id, stats, an outcome, a Standing amount or a reward. Tokens require exp/iat and a
+    nonblank sub. The service exposes no `/internal/**` grant API; those paths are denied.
+
+
+    **Result and settlement.** `POST /api/v1/encounters` returns 202 with an operation resource. The backend loads the
+    stored sighting (including its hidden jitter), obtains a Team snapshot from Collection and a Player snapshot from
+    Player, resolves the encounter with the section 4.2 order, records one immutable result with a per-player
+    monotone `resultSeq` and releases the gameplay gate (`RESULT_RECORDED`). A dependency failure, invalid team,
+    stale version or locked tier is a technical `ADMISSION_REJECTED` operation and never a Rebuff.
+
+
+    Effects are then settled asynchronously and idempotently by Encounter: (1) `PUT /internal/v1/encounter-captures/{encounterId}`
+    on Collection (Accord, Flawless Accord, Truce; a Rebuff has no capture), then (2) `PUT /internal/v1/encounter-standing/{encounterId}`
+    on Player, citing the Collection receipt digest, in `resultSeq` order per player. `effectsStatus` is `PENDING`
+    until both receipts are stored and then `RECONCILED`; a permanent contradiction is `REQUIRES_REVIEW`. While
+    Collection is unavailable the result stays `PENDING`; it is retried and never discarded.
+
+
+    **Known gap.** Collection team-snapshot and capture endpoints and Player's player-snapshot endpoint are proposed
+    contracts that are not implemented upstream yet; Encounter ships clients and port stubs for them.
+paths:
+  /api/v1/sightings/me:
+    get:
+      operationId: readOpenSighting
+      summary: Read the caller's open sighting (never generates one)
+      security:
+        - bearerJwt: []
+      responses:
+        '200':
+          description: The existing open sighting. Hidden jitter and rarity are never included.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sighting'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: requestSighting
+      summary: Request or retrieve the caller's single open sighting
+      description: >-
+        Idempotent per `Idempotency-Key`. An existing OPEN sighting is returned with 200 and is never redrawn. A new
+        sighting draws rarity from the tier weights, a species uniformly within the rarity and three independent
+        jitters in {0,1,2}, and is persisted before it is returned. Tier 2 requires Rank 2 and tier 3 requires Rank 3
+        (422 `NOT_READY` otherwise).
+      security:
+        - bearerJwt: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SightingRequest'
+      responses:
+        '200':
+          description: An open sighting already existed (or the key was replayed).
+          headers:
+            Location:
+              schema:
+                type: string
+                const: /api/v1/sightings/me
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sighting'
+        '201':
+          description: A new sighting was created.
+          headers:
+            Location:
+              schema:
+                type: string
+                const: /api/v1/sightings/me
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sighting'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/encounters:
+    post:
+      operationId: startEncounter
+      summary: Admit and resolve an encounter against the open sighting
+      description: >-
+        Idempotent per `Idempotency-Key` (same key with a different body is 409 `KEY_CONFLICT`). Only one gameplay
+        operation per player may be in flight (409 `GAMEPLAY_IN_PROGRESS`). Unknown body fields (stats, results,
+        rewards, player ids) are rejected with 400.
+      security:
+        - bearerJwt: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EncounterRequest'
+      responses:
+        '202':
+          description: The operation was accepted; poll the Location resource.
+          headers:
+            Location:
+              schema:
+                type: string
+                pattern: '^/api/v1/encounter-operations/[0-9a-f-]{36}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    get:
+      operationId: listEncounters
+      summary: List the caller's immutable results, newest first
+      security:
+        - bearerJwt: []
+      parameters:
+        - name: limit
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of result summaries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncounterPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/encounter-operations/{operationId}:
+    get:
+      operationId: readEncounterOperation
+      summary: Read an encounter operation
+      security:
+        - bearerJwt: []
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The operation, which is owned by the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/encounters/{encounterId}:
+    get:
+      operationId: readEncounter
+      summary: Read one immutable result with participating-team snapshot, calculation trace and settlement status
+      security:
+        - bearerJwt: []
+      parameters:
+        - name: encounterId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: >-
+            The recorded facts. The wild sighting's jitter is disclosed only here, after the result is final.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncounterDetail'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    bearerJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    Error:
+      description: >-
+        Error contract. Codes in use: INVALID_REQUEST (400), UNAUTHENTICATED (401), FORBIDDEN (403),
+        RESOURCE_NOT_FOUND (404), KEY_CONFLICT, GAMEPLAY_IN_PROGRESS, SIGHTING_UNAVAILABLE, VERSION_CONFLICT,
+        RULESET_MISMATCH (409), NOT_READY (422), DEPENDENCY_UNAVAILABLE (503), INTERNAL_ERROR (500).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [code, message, retryable, correlationId]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        retryable:
+          type: boolean
+        correlationId:
+          type: string
+    SightingRequest:
+      type: object
+      required: [tier, rulesVersion]
+      additionalProperties: false
+      properties:
+        tier:
+          type: integer
+          enum: [1, 2, 3]
+        rulesVersion:
+          type: string
+          const: v1.0
+    Sighting:
+      type: object
+      required: [sightingId, sightingVersion, speciesId, tier, rulesVersion]
+      additionalProperties: false
+      properties:
+        sightingId:
+          type: string
+          format: uuid
+        sightingVersion:
+          type: integer
+          minimum: 1
+        speciesId:
+          type: string
+          format: uuid
+        tier:
+          type: integer
+          enum: [1, 2, 3]
+        rulesVersion:
+          type: string
+    EncounterRequest:
+      type: object
+      required: [sightingId, expectedSightingVersion, teamId, expectedTeamVersion, rulesVersion]
+      additionalProperties: false
+      properties:
+        sightingId:
+          type: string
+          format: uuid
+        expectedSightingVersion:
+          type: integer
+          minimum: 1
+        teamId: { type: string, format: uuid }
+        expectedTeamVersion:
+          type: string
+          description: The selected Collection team's version as decimal text.
+        rulesVersion:
+          type: string
+          const: v1.0
+    Operation:
+      type: object
+      required: [operationId, status, encounterId, rejectionCode]
+      additionalProperties: false
+      properties:
+        operationId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [ADMISSION_PENDING, RESOLVING, ADMISSION_REJECTED, RESULT_RECORDED, RECONCILED, REQUIRES_REVIEW]
+        encounterId:
+          type: [string, 'null']
+          format: uuid
+        rejectionCode:
+          type: [string, 'null']
+          enum: [TEAM_INVALID, NOT_READY, VERSION_CONFLICT, RULESET_MISMATCH, RULESET_UNAVAILABLE, DEPENDENCY_UNAVAILABLE, null]
+    EncounterPage:
+      type: object
+      required: [items, nextCursor]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EncounterSummary'
+        nextCursor:
+          type: [string, 'null']
+    EncounterSummary:
+      type: object
+      required: [encounterId, resultSeq, tier, wildSpeciesId, outcome, recordedAt, effectsStatus]
+      additionalProperties: false
+      properties:
+        encounterId:
+          type: string
+          format: uuid
+        resultSeq:
+          type: string
+          pattern: '^[1-9][0-9]*$'
+        tier:
+          type: integer
+        wildSpeciesId:
+          type: string
+          format: uuid
+        outcome:
+          $ref: '#/components/schemas/Outcome'
+        recordedAt:
+          type: string
+          format: date-time
+        effectsStatus:
+          $ref: '#/components/schemas/EffectsStatus'
+    Outcome:
+      type: string
+      enum: [ACCORD, FLAWLESS_ACCORD, TRUCE, REBUFF]
+    EffectsStatus:
+      type: string
+      enum: [PENDING, RECONCILED, REQUIRES_REVIEW]
+    EncounterDetail:
+      type: object
+      required: [playerId, encounterId, rulesVersion, contentVersion, policyDigest, sightingSnapshot, teamSnapshot,
+        playerSnapshot, calculationTrace, rawMet, met, outcome, resultSeq, resultDigest, recordedAt, effectsStatus,
+        settlement]
+      properties:
+        playerId:
+          type: string
+          format: uuid
+        encounterId:
+          type: string
+          format: uuid
+        rulesVersion:
+          type: string
+        contentVersion:
+          type: string
+        policyDigest:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        sightingSnapshot:
+          type: object
+        teamSnapshot:
+          type: object
+        playerSnapshot:
+          type: object
+        calculationTrace:
+          type: object
+          description: TeamPower, Demand, per-member contributions and the Steadfast/Mirror/Sway steps.
+        rawMet:
+          type: object
+        met:
+          type: object
+        outcome:
+          $ref: '#/components/schemas/Outcome'
+        resultSeq:
+          type: string
+          pattern: '^[1-9][0-9]*$'
+        resultDigest:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        recordedAt:
+          type: string
+          format: date-time
+        effectsStatus:
+          $ref: '#/components/schemas/EffectsStatus'
+        settlement:
+          type: object
+          required: [status, collectionReceiptId, standingReceiptId]
+          properties:
+            status:
+              $ref: '#/components/schemas/EffectsStatus'
+            collectionReceiptId:
+              type: [string, 'null']
+              format: uuid
+            standingReceiptId:
+              type: [string, 'null']
+              format: uuid
